@@ -83,6 +83,9 @@ End your response with this exact format wrapped in sentinels (the orchestrator 
 ### Reuse Decisions
 {what was searched, what was found, reused vs created}
 
+### Gotchas
+{anything non-obvious you had to work around that a future agent in this repo should know: a test setup quirk, a misleading error, a convention the code expects. Write "none" if nothing surprised you. Never include secret values, env values, internal URLs or personal paths.}
+
 ### Status
 {complete | failed_after_3_strikes}
 
