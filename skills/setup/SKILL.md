@@ -110,7 +110,7 @@ Updates apply after a restart (or `/reload-plugins`).
 
 Skip this step when another spec-workflow skill invoked setup only to resolve a missing root.
 
-`spec`, `decompose` and `implement-plan` pull lessons from past plans through an MCP server set by `SPEC_WORKFLOW_RAG`. When unset it uses `obsidian-plan-rag`. Any MCP server works if it provides the plan memory API in the README: a required `similar_plans` tool, plus optional `repo_memory`, `get_plan_context`, `refresh_index` and `index_status`. The value `none` turns plan memory off.
+`spec`, `decompose` and `implement-plan` pull lessons from past plans through an MCP server set by `SPEC_WORKFLOW_RAG`. When unset it uses `obsidian-plan-rag`. Any MCP server works if it provides the plan memory API in the README: a required `similar_plans` tool, plus optional `repo_memory`, `search_knowledge`, `get_plan_context`, `refresh_index` and `index_status`. The value `none` turns plan memory off.
 
 1. Read the current value from `echo "$SPEC_WORKFLOW_RAG"`, then from `env.SPEC_WORKFLOW_RAG` in `SETTINGS`.
 2. Look at this session's tools for MCP servers that provide `similar_plans` (tools named `mcp__…<server>__similar_plans`). Note each server name and which optional tools it has.
@@ -132,7 +132,7 @@ Look at the tools available in this session and report which of these are connec
 | Atlassian | `--jira`, `--confluence` context in `/spec-workflow:spec` | `getJiraIssue`, `getConfluencePage` |
 | Figma | design values and visual comparison | `get_design_context`, `get_screenshot` |
 | Playwright | implementation screenshots | `browser_navigate`, `browser_take_screenshot` |
-| plan memory server (`SPEC_WORKFLOW_RAG`, default obsidian-plan-rag) | lessons from past plans | `similar_plans`, `repo_memory` |
+| plan memory server (`SPEC_WORKFLOW_RAG`, default obsidian-plan-rag) | lessons from past plans and related notes | `similar_plans`, `repo_memory`, `search_knowledge` |
 
 Everything works without them; each skill skips what is missing.
 

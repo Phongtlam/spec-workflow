@@ -79,7 +79,7 @@ Plan memory comes from the MCP server named by `SPEC_WORKFLOW_RAG`. Run `echo "$
 - **`none`:** plan memory is off. Skip this policy and every plan RAG step below without logging anything.
 - **Any other value:** that server name.
 
-The server must provide the plan memory API documented in the README: `similar_plans` is required; `repo_memory`, `get_plan_context`, `refresh_index` and `index_status` are optional. Its tools appear as `mcp__…{rag}__<tool>`. Read each tool's schema for its argument names, and skip any optional tool the server does not provide. Results cite `filePath`, `sourceLineStart` and `sourceLineEnd`.
+The server must provide the plan memory API documented in the README: `similar_plans` is required; `repo_memory`, `search_knowledge`, `get_plan_context`, `refresh_index` and `index_status` are optional. Its tools appear as `mcp__…{rag}__<tool>`. Read each tool's schema for its argument names, and skip any optional tool the server does not provide. Results cite `filePath`, `sourceLineStart` and `sourceLineEnd`.
 
 - **`{rag}` is connected and has `similar_plans`:** use it as described below.
 - **Default, not connected:** log "Plan RAG unavailable, skipping" and continue.
@@ -87,7 +87,7 @@ The server must provide the plan memory API documented in the README: `similar_p
 
 A failed RAG call never blocks the workflow: log it and continue.
 
-Use it opportunistically. Start with `refresh_index` or `index_status` when freshness matters, then call `similar_plans` using the plan name, user description, Jira summary, and repo keywords. Prefer completed plans first when looking for reusable patterns. Record useful returned snippets in `findings.md` under a **Prior Plan Memory** subsection with source file paths and line ranges.
+Use it opportunistically. Start with `refresh_index` or `index_status` when freshness matters, then call `similar_plans` using the plan name, user description, Jira summary, and repo keywords. Prefer completed plans first when looking for reusable patterns. Call `search_knowledge` too, when the server provides it, for related notes outside the plans. Record useful returned snippets in `findings.md` under a **Prior Plan Memory** subsection with source file paths and line ranges.
 
 Log any "unavailable" message in findings. Do not shell out to duplicate DB logic inside this skill.
 
@@ -208,6 +208,7 @@ Before external research, query the plan RAG if available (see Plan RAG Policy):
 
 1. Call `similar_plans` with a compact text packet: plan name, user description, Jira summary if known, repo basename, and important domain keywords.
 2. For the top relevant completed or active plans, call `get_plan_context` only when the search snippet is clearly useful.
+   If the server provides `search_knowledge`, also call it once with the domain keywords to find related notes and docs outside the plans; keep only clearly relevant hits.
 3. Add concise findings to `findings.md` with citations like `{filePath}:{sourceLineStart}-{sourceLineEnd}`.
 4. Use prior memory as context, not authority. Current Jira/Figma/code evidence wins when sources conflict.
 

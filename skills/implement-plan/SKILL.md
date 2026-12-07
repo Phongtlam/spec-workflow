@@ -71,7 +71,7 @@ Plan memory comes from the MCP server named by `SPEC_WORKFLOW_RAG`. Run `echo "$
 - **`none`:** plan memory is off. Skip this policy and every plan RAG step below without logging anything.
 - **Any other value:** that server name.
 
-The server must provide the plan memory API documented in the README: `similar_plans` is required; `repo_memory`, `get_plan_context`, `refresh_index` and `index_status` are optional. Its tools appear as `mcp__…{rag}__<tool>`. Read each tool's schema for its argument names, and skip any optional tool the server does not provide. Results cite `filePath`, `sourceLineStart` and `sourceLineEnd`.
+The server must provide the plan memory API documented in the README: `similar_plans` is required; `repo_memory`, `search_knowledge`, `get_plan_context`, `refresh_index` and `index_status` are optional. Its tools appear as `mcp__…{rag}__<tool>`. Read each tool's schema for its argument names, and skip any optional tool the server does not provide. Results cite `filePath`, `sourceLineStart` and `sourceLineEnd`.
 
 - **`{rag}` is connected and has `similar_plans`:** use it as described below.
 - **Default, not connected:** log "Plan RAG unavailable, skipping" and continue.
@@ -85,6 +85,7 @@ Default retrievals:
 - Call `refresh_index` or `index_status` when plan files were just updated.
 - Call `repo_memory` with the repo path/basename and phase topics to recover prior gotchas, testing patterns, blockers, and reusable implementation notes.
 - Call `similar_plans` with the phase goal and acceptance criteria when the work has a recognizable prior pattern.
+- Call `search_knowledge`, if the server provides it, with the phase topics to find related notes and docs outside the plans.
 - Call `get_plan_context` only for a specific plan that appears highly relevant.
 
 Add only the useful citations to the phase context using `{filePath}:{sourceLineStart}-{sourceLineEnd}`. Log any "unavailable" message in the phase journal. Do not duplicate database/search logic inside the skill.
@@ -174,6 +175,7 @@ After repo/tooling detection, query plan RAG if available (see Plan RAG Policy):
 1. Refresh or check index freshness.
 2. Retrieve `repo_memory` for the primary repo and current phase keywords.
 3. Retrieve `similar_plans` for the phase goal and acceptance criteria.
+   If available, call `search_knowledge` with the phase topics.
 4. Stage only high-signal citations in the phase journal. Pass compact citations to the build agent, not full retrieval dumps.
 
 ### 0b.5. Define phase quality contract
