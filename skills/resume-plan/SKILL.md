@@ -1,6 +1,6 @@
 ---
 name: resume-plan
-description: List all plans in the plan root folder and resume one. Loads full context from task_plan.md, findings.md, and progress.md, then activates planning hooks for the session.
+description: List all plans in the plan root folder and resume one. Loads full context from task_plan.md, findings.md, progress.md and lessons.md (if present), then activates planning hooks for the session.
 argument-hint: "[plan-name]"
 user-invocable: true
 allowed-tools: Write Edit Read Glob Grep Bash AskUserQuestion Skill
@@ -77,7 +77,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
    - Set `tags` appropriately (`plan` + type)
    - Preserve ALL existing content below the new frontmatter block
 
-7. **Load full plan context.** Read all three files and present a summary:
+7. **Load full plan context.** Read all three files, plus `lessons.md` if it exists (it is written by `/spec-workflow:implement-plan` and may be absent), and present a summary:
 
    **Goal:** {goal from task_plan.md}
    **Status:** Phase {N} of {total} — {current phase name}
@@ -93,6 +93,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 
    **Key findings:** {count} entries in findings.md
    **Errors logged:** {count} in error tables
+   **Lessons:** {count} in lessons.md (omit this line when there is no lessons.md)
 
 8. **Add a new session entry to progress.md.** Append a new session block:
    ```markdown
