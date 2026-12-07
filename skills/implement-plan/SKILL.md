@@ -109,7 +109,7 @@ Remaining text = additional context for the Spec step.
 ### 0a. Resolve the plan
 
 1. Resolve the plan per **Plan Resolution** above, matching on `task_plan.md`.
-2. **Read ALL plan files** — task_plan.md, findings.md, progress.md, spec.md and lessons.md (if they exist). Log brief summary. Pass any lesson from lessons.md whose **Next time** applies to the coming slices to the build agent, the same way as plan memory citations.
+2. **Read ALL plan files** — task_plan.md, findings.md, progress.md, spec.md and lessons.md (if they exist). Log brief summary. Pass any lesson from lessons.md whose **Next time** applies to the coming slices to the build agent, the same way as plan memory citations. Lessons are context, not authority: spec.md, the repo's CLAUDE.md and current code win when they conflict.
 
 ### 0a.1. Keep the computer awake
 
@@ -203,7 +203,7 @@ Stage this in the phase journal. This is the implementation version of the gener
 1. Parse all phases from task_plan.md. Filter to status NOT `complete`.
 2. Execute each through Steps 1–7. Transition directly to the next phase — no intermediate output, no user confirmation, no pause.
 3. **MANDATORY after each phase**: Update task_plan.md (check off ALL completed tasks, set phase `**Status:** complete`, bump `current_phase` to N+1, update `updated:` date). Hard gate before next phase.
-4. **Before each new phase**: Re-read task_plan.md and progress.md for current state.
+4. **Before each new phase**: Re-read task_plan.md, progress.md and lessons.md for current state, so lessons from earlier phases reach this phase's build agents.
 5. If a phase fails (ralph-loop exhausted), run Step 6.5 for that phase, release the wake lock, then stop and report.
 6. When ALL phases complete, set frontmatter `status: completed`. Output a single consolidated summary covering all phases executed.
 
@@ -217,7 +217,7 @@ After the workspace question in Step 0b.2, **never call AskUserQuestion or pause
 2. Log it in progress.md under `### Judgment Calls`: question, choice, rationale.
 3. Continue.
 
-Stop only on hard failures: ralph-loop exhausted, verification commands cannot run, or the only viable path violates a spec.md **Never Do** boundary (run Step 6.5 for the current phase, then release the wake lock, before reporting). Report all judgment calls in the final summary so the user can review them.
+Stop only on hard failures: ralph-loop exhausted, `--max-quality-iterations` exceeded, verification commands cannot run, or the only viable path violates a spec.md **Never Do** boundary (run Step 6.5 for the current phase, then release the wake lock, before reporting). Report all judgment calls in the final summary so the user can review them.
 
 ### 0d. Validate and activate the target phase
 
@@ -278,7 +278,7 @@ For each slice, launch an Agent with `subagent_type: "spec-workflow:build-agent"
 - Repo config: path, package manager, test/lint/typecheck commands
 - Relevant patterns from findings.md (existing components, conventions, test patterns)
 - Project-specific code quality rules if applicable (React composition, frontend patterns, etc.)
-- Lessons from `{PLAN_DIR}/lessons.md` and plan memory whose **Next time** applies to this slice (one line each, compact citations)
+- Lessons from `{PLAN_DIR}/lessons.md` and plan memory whose **Next time** applies to this slice (one line each, compact citations), passed as context, not authority
 
 ### 3.5: Process Build Journal
 
@@ -286,7 +286,7 @@ After the build agent returns:
 
 1. **Parse the structured journal** from the agent's response (between `<!-- BUILD_JOURNAL_START -->` and `<!-- BUILD_JOURNAL_END -->` markers).
 2. **Update task_plan.md**: Check off completed tasks (`- [x]`), update `updated:` date.
-3. **Append to progress.md**: Build journal contents — files, tests, commits, reuse decisions.
+3. **Append to progress.md**: Build journal contents — files, tests, commits, reuse decisions, and Gotchas (unless "none").
 4. **Update findings.md**: If the agent reported new discoveries.
 
 **If agent returned `failed_after_3_strikes`:**
@@ -316,7 +316,7 @@ After each slice journal is processed, evaluate the changed slice against the Ph
 2. If the score is at least `--quality-threshold` and no axis is 0, continue.
 3. If the gaps are concrete and in scope, create a small rework slice and loop back to Step 3 for those fixes only.
 4. If the gaps require product judgment, unclear scope, or risky tradeoffs, apply the Best-Judgment Rule.
-5. If `--max-quality-iterations` is exceeded, stop and report the unresolved gaps with the verification state.
+5. If `--max-quality-iterations` is exceeded, stop as a hard failure (see Best-Judgment Rule) and report the unresolved gaps with the verification state.
 
 Keep the loop journal compact: score, top gaps, action taken, verification command, result. Do not expand scope just to improve the score.
 
@@ -373,11 +373,11 @@ If findings.md has no Figma values, attempt a single `get_design_context` call. 
 
 ## Step 6.5: LEARN — Record Lessons
 
-Runs after every phase, in both modes, without output or user questions. It turns what went wrong or surprised you in this phase into short lessons that `repo_memory` and `similar_plans` can return to later plans. It also runs once for the current phase before any hard-failure stop; on a failed phase, the `failed_after_3_strikes` journal and the ralph-loop failure are the main signals. It never blocks the run: if writing fails, log it in progress.md and continue.
+Runs after every phase, in both modes, without output or user questions. It turns what went wrong or surprised you in this phase into short lessons that `repo_memory` and `similar_plans` can return to later plans. It also runs once for the current phase before any hard-failure stop; on a failed phase, the `failed_after_3_strikes` journal and the ralph-loop failure are the main signals. It never blocks the run: if writing fails, log `Lessons: failed ({reason})` in progress.md and continue.
 
 ### 6.5a. Collect signals
 
-Scan only this phase's records in progress.md and the build journals:
+Scan only this phase's records in progress.md and the build journals. If this phase already has a `Lessons:` line (for example after a Step 7 loop-back), consider only signals added since then:
 
 - build journals with `failed_after_3_strikes`, and what ralph-loop changed to fix them
 - **Gotchas** sections in build journals
@@ -394,17 +394,17 @@ No signals → write nothing and log `Lessons: none` in progress.md.
 Keep at most **3 lessons per phase**. A lesson must be:
 
 - **Actionable:** its **Next time** line is an instruction an agent can follow on a future plan.
-- **Non-obvious:** not already in the repo's CLAUDE.md, README, lint config or findings.md, and not general good practice ("write tests").
+- **Non-obvious:** not already in the repo's CLAUDE.md, README, lint config or findings.md, and not general good practice ("write tests"). Exception: a known lesson that recurred anyway stays in, for 6.5c.
 - **Reusable:** useful beyond the exact slice where it happened. Prefer repo-level facts (how tests run, which pattern the codebase expects, what reviewers keep catching).
-- **Safe:** no secrets, tokens, internal URLs with credentials, or personal data.
+- **Safe:** name env vars and config keys, never their values. No secrets, API keys, tokens, passwords, cookies, connection strings, internal hostnames or URLs, customer data, or personal data (names, emails, home-directory paths). Strip these from quoted errors; if a lesson can't be stated without them, drop it.
 
 Drop anything that only restates what the code now does.
 
 ### 6.5c. Deduplicate
 
-Compare each candidate with entries already in `{PLAN_DIR}/lessons.md` and with the `repo_memory` and `similar_plans` results from Step 0b.1.
+Compare each candidate with entries already in `{PLAN_DIR}/lessons.md` and with the `repo_memory` and `similar_plans` results from Step 0b.1 (retrieved once per session).
 
-- Same lesson already in this plan's lessons.md → add the new evidence to its **Trigger** line instead of a new entry.
+- Same lesson already in this plan's lessons.md → add the new evidence to its **Trigger** line instead of a new entry. If that lesson was passed to the build agent for this phase, also add `**Recurred:** L{n}`.
 - A retrieved lesson from another plan predicted this problem and it happened anyway → still write the entry and add `**Recurred:** {filePath}:{sourceLineStart}-{sourceLineEnd}`. Recurring lessons are the strongest signal that the build agent or a skill needs changing.
 
 ### 6.5d. Write
@@ -413,9 +413,16 @@ Create `{PLAN_DIR}/lessons.md` if it is missing:
 
 ```markdown
 ---
-plan: {plan-slug}
-repo: {repo path from task_plan.md}
+plan: "{Plan Name}"
+type: lessons
+author: "{author from task_plan.md}"
+repo: {repo from task_plan.md}
+related_repos: {related_repos from task_plan.md}
+created: {today}
 updated: {today}
+tags:
+  - plan
+  - lessons
 ---
 
 # Lessons: {Plan Name}
@@ -434,7 +441,7 @@ Append each lesson, numbering on from the last entry:
 - **Recurred:** {citation, only if 6.5c found one}
 ```
 
-Update `updated:` in the frontmatter. Then log `Lessons: L{a}–L{b}` (or `none`) under the phase in progress.md.
+Update `updated:` in the frontmatter. Copy `author` from task_plan.md, never the current user. Then log `Lessons: L{a}–L{b}`, `Lessons: none new (updated L{n})` or `Lessons: none` under the phase in progress.md.
 
 ### 6.5e. Refresh plan memory
 
@@ -472,7 +479,7 @@ Log metric loops as a compact table in the phase journal: commit, metric, status
 
 ### Quality gates
 
-Verify all prior gates passed (tests, lint, typecheck, simplify, review, visual, Slice Quality Loop) and that Step 6.5 logged its `Lessons:` line. If any failed, loop back to the relevant step within the configured iteration limit.
+Verify all prior gates passed (tests, lint, typecheck, simplify, review, visual, Slice Quality Loop) and that Step 6.5 logged its `Lessons:` line for this phase. If that line is missing, run Step 6.5 once now; this never fails the gate or counts against an iteration limit. If any other gate failed, loop back to the relevant step within the configured iteration limit.
 
 ### Update plan files (MANDATORY hard gate)
 
