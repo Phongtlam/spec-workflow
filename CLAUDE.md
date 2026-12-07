@@ -51,7 +51,7 @@ These were deliberate decisions. Don't undo them without the owner's say-so.
   - `SPEC_WORKFLOW_REVIEW_SKILL` — review skill(s) for `run-qa`, comma-separated; default `pr-review-toolkit:review-pr`
   - `SPEC_WORKFLOW_RAG` — MCP server for plan memory; default `obsidian-plan-rag`, `none` to turn off
 - **Namespace every reference** to this plugin's skills and agent: `/spec-workflow:spec`, `Skill("spec-workflow:resume-plan")`, `subagent_type: "spec-workflow:build-agent"`.
-- **Plan memory is an API, not a server.** Skills call the plan memory tools (`similar_plans`, `repo_memory`, `get_plan_context`, `refresh_index`, `index_status`) on the server named by `SPEC_WORKFLOW_RAG`. Keep the Plan RAG Policy text the same in `spec`, `decompose` and `implement-plan`, and keep the API table in the README in step with it.
+- **Plan memory is an API, not a server.** Skills call the plan memory tools (`similar_plans`, `repo_memory`, `search_knowledge`, `get_plan_context`, `refresh_index`, `index_status`) on the server named by `SPEC_WORKFLOW_RAG`. Keep the Plan RAG Policy text the same in `spec`, `decompose` and `implement-plan`, and keep the API table in the README in step with it.
 - **Never silently substitute.** If a configured skill or plugin is missing, stop and say which one, with the fix.
 - **Ask before changing anything of the user's**: settings, installed plugins, or plan statuses and archives.
 - **Quote `argument-hint`** in frontmatter. A value that starts with `[` is otherwise read as a YAML list and breaks the whole frontmatter.

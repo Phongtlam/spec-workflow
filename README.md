@@ -109,6 +109,7 @@ Any MCP server works if it provides these tools. Argument names can differ: the 
 |---|---|---|---|
 | `similar_plans` | yes | a text query (plan goal, description, repo and domain keywords); optionally a result limit or status filter | past plans or plan sections ranked by relevance |
 | `repo_memory` | no | a repo path or name, plus topic keywords | prior gotchas, testing patterns, blockers and notes for that repo |
+| `search_knowledge` | no | a text query (domain or phase keywords) | related notes and docs from the wider knowledge base, beyond plan files |
 | `get_plan_context` | no | a plan path or id from a search result | that plan's phases, acceptance criteria and outcome |
 | `refresh_index` | no | — | re-indexes the plan root so new plan files are searchable |
 | `index_status` | no | — | how fresh the index is |
