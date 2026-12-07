@@ -204,7 +204,7 @@ Stage this in the phase journal. This is the implementation version of the gener
 2. Execute each through Steps 1–7. Transition directly to the next phase — no intermediate output, no user confirmation, no pause.
 3. **MANDATORY after each phase**: Update task_plan.md (check off ALL completed tasks, set phase `**Status:** complete`, bump `current_phase` to N+1, update `updated:` date). Hard gate before next phase.
 4. **Before each new phase**: Re-read task_plan.md and progress.md for current state.
-5. If a phase fails (ralph-loop exhausted), stop and report.
+5. If a phase fails (ralph-loop exhausted), run Step 6.5 for that phase, release the wake lock, then stop and report.
 6. When ALL phases complete, set frontmatter `status: completed`. Output a single consolidated summary covering all phases executed.
 
 **Single-phase mode** (`--phase N`): Execute only that phase.
@@ -217,7 +217,7 @@ After the workspace question in Step 0b.2, **never call AskUserQuestion or pause
 2. Log it in progress.md under `### Judgment Calls`: question, choice, rationale.
 3. Continue.
 
-Stop only on hard failures: ralph-loop exhausted, verification commands cannot run, or the only viable path violates a spec.md **Never Do** boundary (release the wake lock before reporting). Report all judgment calls in the final summary so the user can review them.
+Stop only on hard failures: ralph-loop exhausted, verification commands cannot run, or the only viable path violates a spec.md **Never Do** boundary (run Step 6.5 for the current phase, then release the wake lock, before reporting). Report all judgment calls in the final summary so the user can review them.
 
 ### 0d. Validate and activate the target phase
 
@@ -278,6 +278,7 @@ For each slice, launch an Agent with `subagent_type: "spec-workflow:build-agent"
 - Repo config: path, package manager, test/lint/typecheck commands
 - Relevant patterns from findings.md (existing components, conventions, test patterns)
 - Project-specific code quality rules if applicable (React composition, frontend patterns, etc.)
+- Lessons from `{PLAN_DIR}/lessons.md` and plan memory whose **Next time** applies to this slice (one line each, compact citations)
 
 ### 3.5: Process Build Journal
 
@@ -372,7 +373,7 @@ If findings.md has no Figma values, attempt a single `get_design_context` call. 
 
 ## Step 6.5: LEARN — Record Lessons
 
-Runs after every phase, in both modes, without output or user questions. It turns what went wrong or surprised you in this phase into short lessons that `repo_memory` and `similar_plans` can return to later plans. It never blocks the run: if writing fails, log it in progress.md and continue.
+Runs after every phase, in both modes, without output or user questions. It turns what went wrong or surprised you in this phase into short lessons that `repo_memory` and `similar_plans` can return to later plans. It also runs once for the current phase before any hard-failure stop; on a failed phase, the `failed_after_3_strikes` journal and the ralph-loop failure are the main signals. It never blocks the run: if writing fails, log it in progress.md and continue.
 
 ### 6.5a. Collect signals
 
@@ -485,7 +486,7 @@ Verify all prior gates passed (tests, lint, typecheck, simplify, review, visual,
 
 **All-phases mode**: Do NOT output anything between phases. Accumulate all results. Output a single consolidated summary ONLY after ALL phases are complete. Never ask "want me to continue?" — just continue.
 
-Both modes: end the summary with a **Judgment Calls** list (from progress.md) so the user can review decisions made without asking, then a **Lessons** list: one line per lesson written this run (`L{n}: {rule}`), marking any with **Recurred**. Write "Lessons: none" when there were none.
+Both modes: end the summary with a **Judgment Calls** list (from progress.md) so the user can review decisions made without asking, then a **Lessons** list: one line per lesson written this run (`L{n}: {rule}`), marking any with **Recurred**. Write "Lessons: none" when there were none. A hard-failure stop report ends with both lists too.
 
 ---
 
