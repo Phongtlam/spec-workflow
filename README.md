@@ -5,14 +5,15 @@ A Claude Code plugin for spec-driven development. It researches and writes a spe
 ```
 /spec-workflow:spec  →  /spec-workflow:decompose  →  /spec-workflow:implement-plan
    spec.md                task_plan.md                  code, commits,
-   findings.md            progress.md                   updated progress
+   findings.md            progress.md                   updated progress,
+                                                        lessons.md
 ```
 
 | Skill | What it does |
 |---|---|
 | `spec` | Gathers context (Jira, Figma, Confluence, codebase), writes `spec.md` + `findings.md`, walks you through open questions one at a time, and waits for your approval. |
 | `decompose` | Turns an approved spec into vertical-slice phases in `task_plan.md`. |
-| `implement-plan` | Runs every phase unattended: a Sonnet build agent does RED-GREEN-REFACTOR per slice, then three parallel reviewers (correctness, architecture, security) check the result. Optional Figma visual comparison. |
+| `implement-plan` | Runs every phase unattended: a Sonnet build agent does RED-GREEN-REFACTOR per slice, then three parallel reviewers (correctness, architecture, security) check the result. After each phase it records up to 3 lessons in `lessons.md` for future plans. Optional Figma visual comparison. |
 | `resume-plan` | Lists plans in the root folder and reloads one into the session. |
 | `plan-status` | Read-only "where am I?" view of the plan for the current repo, or any plan by name. |
 | `audit-plans` | Checks open plans against GitHub, marks the ones whose PRs merged to main as completed (with your confirmation), writes delivery notes, and archives them. |
@@ -112,7 +113,7 @@ Any MCP server works if it provides these tools. Argument names can differ: the 
 | `refresh_index` | no | — | re-indexes the plan root so new plan files are searchable |
 | `index_status` | no | — | how fresh the index is |
 
-Each search result should include `filePath`, `sourceLineStart`, `sourceLineEnd` and a short snippet; a plan `status` (such as completed or active) helps the skills prefer finished plans. The skills cite results as `{filePath}:{sourceLineStart}-{sourceLineEnd}` in `findings.md`, `progress.md` and phase journals. A server should index the files under `SPEC_WORKFLOW_ROOT/plans/`: `spec.md`, `findings.md`, `task_plan.md` and `progress.md`.
+Each search result should include `filePath`, `sourceLineStart`, `sourceLineEnd` and a short snippet; a plan `status` (such as completed or active) helps the skills prefer finished plans. The skills cite results as `{filePath}:{sourceLineStart}-{sourceLineEnd}` in `findings.md`, `progress.md` and phase journals. A server should index the files under `SPEC_WORKFLOW_ROOT/plans/`: `spec.md`, `findings.md`, `task_plan.md`, `progress.md` and `lessons.md`.
 
 ### Optional MCP servers
 
