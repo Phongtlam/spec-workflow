@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Set up spec-workflow — choose the plan root folder (SPEC_WORKFLOW_ROOT) and the review skill for /spec-workflow:run-qa (SPEC_WORKFLOW_REVIEW_SKILL) and the plan memory server (SPEC_WORKFLOW_RAG), save them to Claude settings, check required plugins (planning-with-files, ralph-loop), offer to turn on automatic plugin updates, and report optional MCP servers. Run once after installing, or when another spec-workflow skill reports the root is not configured.
+description: Set up spec-workflow once after installing, or when a skill says the plan root is not configured. Picks the plan root (SPEC_WORKFLOW_ROOT), run-qa review skill and plan memory server, saves them to settings, installs required plugins, offers auto-update.
 argument-hint: "[root-folder-path]"
 user-invocable: true
 allowed-tools: Read Write Edit Bash AskUserQuestion
@@ -77,7 +77,7 @@ Skip this step when another spec-workflow skill invoked setup only to resolve a 
 
    Offer to install them now with one AskUserQuestion, using the same flow as Step 3: add `anthropics/claude-plugins-official` first if it is not in `claude plugin marketplace list`, then install. If an install reports the plugin is not found, say so and print the command; do not guess another marketplace.
 4. A missing skill without a plugin prefix is a personal skill the user must create. Warn and ask whether to keep it anyway.
-5. Check that the built-in `simplify` skill is in the available skills. If it is missing, say Claude Code is too old for `/spec-workflow:run-qa` and suggest updating it (`claude update`).
+5. Check that the built-in `simplify` skill is in the available skills. If it is missing, say Claude Code is too old for `/spec-workflow:implement-plan` and `/spec-workflow:run-qa`, which both use it, and suggest updating it (`claude update`).
 6. If the choice is exactly the default, remove `SPEC_WORKFLOW_REVIEW_SKILL` from `SETTINGS` `env` if present (unset means default). Otherwise write `"SPEC_WORKFLOW_REVIEW_SKILL": "<value>"` into `env`, preserving every other key, same as Step 2.
 
 Newly installed plugins load after a restart, which the Step 6 summary already asks for.
@@ -120,7 +120,7 @@ Skip this step when another spec-workflow skill invoked setup only to resolve a 
    - `obsidian-plan-rag` (the default), if not already listed
    - "None" — turn plan memory off
    - the user can type any other MCP server name
-4. If the chosen server is not connected, or is connected without `similar_plans`, say so: skills will warn and skip plan memory until it is connected. Do not install or configure MCP servers. Point to the README section on plan memory.
+4. If the chosen server is not connected, or is connected without `similar_plans`, say so: skills will warn and skip plan memory until it is connected. Do not install or configure MCP servers. Point to the README section on plan memory, and mention the server must index both `$SPEC_WORKFLOW_ROOT/plans/` and `$SPEC_WORKFLOW_ROOT/completed-plans/`.
 5. If the choice is exactly the default `obsidian-plan-rag`, remove `SPEC_WORKFLOW_RAG` from `SETTINGS` `env` if present (unset means default). For "None" write `"SPEC_WORKFLOW_RAG": "none"`. Otherwise write `"SPEC_WORKFLOW_RAG": "<server>"`. Preserve every other key, same as Step 2.
 
 ## Step 4: Optional MCP Servers
@@ -156,6 +156,7 @@ Plan author: {git user.name | $USER (git user.name not set)}
 Plugins:     planning-with-files {✓|missing}, ralph-loop {✓|missing}
 Auto-update: {on | off — update with claude plugin update spec-workflow@phongtlam}
 QA review:   {skill list}  ({default | saved to SETTINGS}) {✓|missing}
+Simplify:    built-in /simplify {✓ | missing — run claude update}
 Plan memory: {server | off}  ({default | saved to SETTINGS}) {✓ connected | not connected}
 Optional:    Atlassian {✓|–}, Figma {✓|–}, Playwright {✓|–}, gh {✓|–}
 

@@ -10,7 +10,7 @@ hooks:
         - type: command
           command: "S=\"$CLAUDE_PLUGIN_ROOT/scripts/plan-hook.sh\"; [ -f \"$S\" ] || S=$(ls -t \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\"/plugins/cache/*/spec-workflow/*/scripts/plan-hook.sh 2>/dev/null | head -1); [ -f \"$S\" ] && sh \"$S\" prompt; true"
   PreToolUse:
-    - matcher: "Write|Edit|Bash|Read|Glob|Grep"
+    - matcher: "Write|Edit|Bash"
       hooks:
         - type: command
           command: "S=\"$CLAUDE_PLUGIN_ROOT/scripts/plan-hook.sh\"; [ -f \"$S\" ] || S=$(ls -t \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\"/plugins/cache/*/spec-workflow/*/scripts/plan-hook.sh 2>/dev/null | head -1); [ -f \"$S\" ] && sh \"$S\" pre; true"
@@ -66,7 +66,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 
 4. **Plans are independent.** Never pause or modify other plans — several can be active at once.
 
-5. **Activate the plan.** If its task_plan.md frontmatter `status` is not `active`, set `status: active` and `updated` to today. If the plan's `repo:` differs from the current repo, tell the user the plan hooks key off the repo, so they should run the session from `{repo}` (or its worktree) for context to load automatically.
+5. **Activate the plan.** If its task_plan.md frontmatter `status` is not `active`, set `status: active` and `updated` to today (this is how a plan paused with `/spec-workflow:plan-status --pause` comes back). If the plan's `repo:` differs from the current repo, tell the user the plan hooks key off the repo, so they should run the session from `{repo}` (or its worktree) for context to load automatically.
 
 6. **Add frontmatter if missing (legacy plans).** If the plan files lack YAML frontmatter (no `---` at line 1), add it now:
    - Infer plan name from the folder name (expand slug: hyphens to spaces, title case)

@@ -44,7 +44,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 Plans are independent: several can be open at once, in the same repo or different ones. There is no global active-plan pointer — never write one.
 
 1. If `--plan <name>` was given, glob `${PLANS_DIR}/*/` and match the slug (case-insensitive, partial match OK).
-2. Otherwise, get the current repo (`git rev-parse --show-toplevel`, else the working directory) and find plans whose `task_plan.md` frontmatter has `repo:` or `workspace:` equal to that path and a `status` other than `completed`.
+2. Otherwise, get the current repo (`git rev-parse --show-toplevel`, else the working directory) and find plans whose `task_plan.md` frontmatter has `repo:` or `workspace:` equal to that path and a `status` other than `completed` or `paused`. A paused plan runs only when named with `--plan`.
 3. One match → use it. Several → AskUserQuestion listing them (plan name, author, status, updated date). None → stop with: "No plan found for this repo. Run `/spec-workflow:spec` then `/spec-workflow:decompose` first, or pass `--plan <name>`."
 
 Once resolved, `{PLAN_DIR}` is this plan for the rest of the session. Name the plan in summaries so parallel sessions stay distinguishable.
@@ -110,16 +110,18 @@ Remaining text = additional context for the Spec step.
 ### 0a. Resolve the plan
 
 1. Resolve the plan per **Plan Resolution** above, matching on `task_plan.md`.
-2. **Read ALL plan files** — task_plan.md, findings.md, progress.md, spec.md and lessons.md (if they exist). Log brief summary. Pass any lesson from lessons.md whose **Next time** applies to the coming slices to the build agent, the same way as plan memory citations. Lessons are context, not authority: spec.md, the repo's CLAUDE.md and current code win when they conflict.
+2. **Read ALL plan files** — task_plan.md, findings.md, progress.md, spec.md and lessons.md (if they exist). Log brief summary. Pass any lesson from lessons.md whose **Next time** applies to the coming slices to the build agent, the same way as plan memory citations. Lessons from other plans come from Step 0b.1. Lessons are context, not authority: spec.md, the repo's CLAUDE.md and current code win when they conflict.
 
 ### 0a.1. Keep the computer awake
 
-Run once, right after the plan is resolved (macOS; skip silently if `caffeinate` is missing). Prevents display, idle, disk, and system sleep for the whole run. The 12h timeout is a safety net so it can never be left running forever. The PID file lives in the plan folder so parallel runs of different plans each hold and release only their own wake lock.
+Run once, right after the plan is resolved (macOS; skip silently if `caffeinate` is missing). Prevents display, idle, disk, and system sleep for the whole run. The 12h timeout is a safety net so it can never be left running forever. The PID file lives in the plan folder so parallel runs of different plans each hold and release only their own wake lock. A PID is killed only if it still belongs to `caffeinate`, since the OS may have reused a stale one.
 
 ```bash
 PID_FILE="{PLAN_DIR}/.caffeinate.pid"
 if command -v caffeinate >/dev/null 2>&1; then
-  [ -f "$PID_FILE" ] && kill "$(cat "$PID_FILE")" 2>/dev/null
+  if [ -f "$PID_FILE" ]; then
+    P=$(cat "$PID_FILE"); ps -p "$P" -o comm= 2>/dev/null | grep -q caffeinate && kill "$P" 2>/dev/null
+  fi
   nohup caffeinate -dims -t 43200 >/dev/null 2>&1 &
   echo $! > "$PID_FILE"
 fi
@@ -130,11 +132,19 @@ Release it (see Step 7 → "Release wake lock") when the run ends — on success
 ### 0b. Extract repo and configuration
 
 1. **Repo path**: From `repo:` frontmatter. Verify it exists. Also read `related_repos:` for context.
-2. **Detect tooling in one pass**: Glob the repo root for `{pnpm-lock.yaml,yarn.lock,package-lock.json,bun.lockb,package.json,jest.config.*,vitest.config.*,playwright.config.*}`. Read package.json once. Derive:
-   - **Package manager**: from lockfile (pnpm > yarn > npm > bun)
-   - **Test command**: from package.json scripts or config files
-   - **Lint/type commands**: from scripts or tsc in devDependencies
+2. **Detect tooling in one pass**. First read the repo's `CLAUDE.md` (and `AGENTS.md`, `CONTRIBUTING.md` if present): commands documented there win over anything inferred below. Then glob the repo root for build files and derive the package manager, test, lint and typecheck commands:
+
+   | Build file | Package manager | Test | Lint / typecheck |
+   |---|---|---|---|
+   | `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lockb` + `package.json` | from the lockfile (pnpm > yarn > npm > bun) | `package.json` scripts, `jest.config.*`, `vitest.config.*` | scripts, `tsc` in devDependencies |
+   | `pyproject.toml`, `requirements*.txt`, `uv.lock`, `poetry.lock` | uv / poetry / pip, from the lockfile | `pytest` (or `[tool.*]` test config) | `ruff`, `mypy`, `pyright` if configured |
+   | `go.mod` | go | `go test ./...` | `go vet ./...`, `golangci-lint` if configured |
+   | `Cargo.toml` | cargo | `cargo test` | `cargo clippy`, `cargo fmt --check` |
+   | `Makefile`, `justfile`, `Taskfile.yml` | — | a `test` target | `lint` / `check` targets |
+
+   A repo can match several rows (a monorepo, or a Makefile that wraps npm); prefer the top-level task runner when it has a `test` target. Log what was detected and why. Only when no row matches and nothing is documented is verification unable to run (a hard failure).
 3. **Figma URL**: If `--figma` not provided, search findings.md for `figma.com/design/` or `figma.com/make/` URLs.
+4. **Simplify skill**: Check that the built-in `simplify` skill is in this session's skills (Step 4 uses it). If it is missing, release the wake lock and stop now with: "Claude Code is too old for `/spec-workflow:implement-plan`: the built-in `simplify` skill is missing. Run `claude update` and restart."
 
 ### 0b.2. Choose workspace (current branch, new branch, or worktree)
 
@@ -162,7 +172,7 @@ If `{plan-slug}` already exists, `git -C {repo} checkout {plan-slug}` instead. `
 ```bash
 git -C {repo} worktree add "{repo}/../{repo-basename}-{plan-slug}" -b {plan-slug}
 ```
-If the branch already exists, add the worktree without `-b`. Install dependencies in the worktree with the detected package manager.
+If the branch already exists, add the worktree without `-b`. Install dependencies in the worktree with the detected package manager, if it has an install step.
 
 When the workspace path differs from `repo:` (worktree), set `workspace: {path}` in task_plan.md frontmatter so hooks and later sessions opened in the worktree find this plan.
 
@@ -177,6 +187,8 @@ After repo/tooling detection, query plan RAG if available (see Plan RAG Policy):
 3. Retrieve `similar_plans` for the phase goal and acceptance criteria.
    If available, call `search_knowledge` with the phase topics.
 4. Stage only high-signal citations in the phase journal. Pass compact citations to the build agent, not full retrieval dumps.
+
+**Without plan memory** (`none`, not connected, or no `repo_memory`): read lessons from other plans directly. Glob `${PLANS_DIR}/*/lessons.md` and `${PLAN_ROOT}/completed-plans/*/lessons.md`, skip this plan's own, and keep files whose frontmatter `repo:` matches this plan's `repo:`, plus entries marked `**Scope:** any repo` from any file. Pick at most 5 lessons whose **Tags** or rule match this run's phases, cite each as `{file}:{line}`, and use them exactly like `repo_memory` results (build agent context and Step 6.5c dedup).
 
 ### 0b.5. Define phase quality contract
 
@@ -226,7 +238,7 @@ Stop only on hard failures: ralph-loop exhausted, `--max-quality-iterations` exc
 1. Extract target phase section from task_plan.md.
 2. If already `complete` (single-phase mode) → re-implement it and log a judgment call.
 3. If prior phases incomplete (single-phase mode) → log a dependency warning in progress.md and proceed.
-4. Update frontmatter: `current_phase: {N}`, phase status to `in_progress`.
+4. Update frontmatter: `current_phase: {N}`, phase status to `in_progress`. If the plan's `status` is `paused` (it was named with `--plan`), set it to `active` and log that.
 
 ### 0e. Log session start
 
@@ -241,6 +253,7 @@ Append to progress.md:
 - **Repo:** {repo path}
 - **Package manager:** {detected}
 - **Workspace:** {branch} at {path} ({current branch | new branch | worktree})
+- **Start commit:** {`git -C {repo} rev-parse HEAD` at phase start; Step 5 reviews the diff from here}
 ```
 
 ---
@@ -326,26 +339,28 @@ Keep the loop journal compact: score, top gaps, action taken, verification comma
 
 ## Step 4: SIMPLIFY — Clean Up (before review, so reviewers see final code)
 
-1. Remove dead code, unused imports, commented-out blocks.
-2. Simplify overly complex logic.
-3. Ensure consistent formatting with project conventions.
-4. Verification run.
-5. Commit: "Phase {N}: cleanup and simplification".
+1. Invoke `Skill("simplify")` on this phase's changes (the files from the build journals). It removes dead code and duplication and simplifies logic without changing behaviour. Step 0b checked that it exists; never do the pass by hand instead.
+2. Verification run.
+3. Commit: "Phase {N}: cleanup and simplification" (skip if nothing changed).
 
 ---
 
 ## Step 5: REVIEW — Three-Axis Parallel Review
 
-Launch **3 Agent subagents in a single message**:
+Launch **3 Agent subagents in a single message**, each with `subagent_type: "general-purpose"`:
 
 1. **Correctness + Performance** (`model: "opus"`): Logic, edge cases, test coverage, bugs, N+1 queries, unbounded loops, memory leaks, re-renders.
 2. **Architecture + Readability** (`model: "sonnet"`): Pattern consistency, appropriate abstractions, naming clarity, code organization.
 3. **Security** (`model: "opus"`): Input validation, injection risks, credential handling, dependency vulnerabilities.
 
-Each agent gets: list of files changed, repo path, instructions to focus on their axis only.
+Each agent gets: the phase's diff range (`git -C {repo} diff {Start commit from progress.md}..HEAD`), the list of files changed, repo path, spec.md **Boundaries**, and instructions to focus on its axis only and not edit files. Each must end with findings in this format, one per line, or `NO FINDINGS`:
+
+```
+[blocking|important|minor] {file}:{line} — {problem} — {concrete failure scenario} — {suggested fix}
+```
 
 **After agents return:**
-1. Consolidate — filter nitpicks, focus on bugs/security/maintenance.
+1. Consolidate. Fix every `blocking` and `important` finding you can confirm against the code; never downgrade a reviewer's severity while consolidating. Drop `minor` findings unless the fix is trivial and in scope. A finding you reject needs a one-line reason in the log.
 2. Fix legitimate issues and commit.
 3. Re-run verification if fixes were made.
 4. Log review findings in progress.md.
@@ -358,16 +373,16 @@ Each agent gets: list of files changed, repo path, instructions to focus on thei
 
 **Circuit breaker**: Max **1 Figma attempt**. If it fails, skip and log.
 
-### 7a. Figma Values Verification
+### 6a. Figma Values Verification
 
 Cross-check implementation against design values in findings.md (**Design System Findings**). Verify colors map to tokens, spacing uses scale, typography references theme.
 
-If findings.md has no Figma values, attempt a single `get_design_context` call. If that fails, skip to 7b.
+If findings.md has no Figma values, attempt a single `get_design_context` call. If that fails, skip to 6b.
 
-### 7b. Screenshot Comparison
+### 6b. Screenshot Comparison
 
 1. **Figma screenshot**: Extract fileKey/nodeId. If nodeId missing, skip. Call `get_screenshot` once.
-2. **Implementation screenshot**: Start dev server, poll HTTP 200 (max 30s), screenshot via Playwright MCP, stop dev server.
+2. **Implementation screenshot**: Start dev server, poll HTTP 200 (max 30s), screenshot via Playwright MCP to `{repo}/impl-plan-screenshot-{phase}.png`, stop dev server. Never commit these files.
 3. **Compare**: Compare both screenshots yourself (do not pause for the user). If discrepancies: list specifics, create fix tasks, loop back to Step 3 for those tasks only. Describe any unresolved discrepancies in the final summary. **Stop dev server before looping.**
 4. **Cleanup**: Close Playwright browser.
 
@@ -455,7 +470,7 @@ If plan RAG is available (see Plan RAG Policy) and the server provides `refresh_
 
 ### Cleanup
 ```bash
-rm -f impl-plan-screenshot-*.png
+rm -f "{repo}"/impl-plan-screenshot-*.png
 ```
 
 ### Release wake lock
@@ -463,7 +478,11 @@ rm -f impl-plan-screenshot-*.png
 Run after the final phase completes (or on any hard-failure stop), before the report. In all-phases mode do this only once, after the last phase.
 
 ```bash
-PID_FILE="{PLAN_DIR}/.caffeinate.pid"; [ -f "$PID_FILE" ] && kill "$(cat "$PID_FILE")" 2>/dev/null; rm -f "$PID_FILE"
+PID_FILE="{PLAN_DIR}/.caffeinate.pid"
+if [ -f "$PID_FILE" ]; then
+  P=$(cat "$PID_FILE"); ps -p "$P" -o comm= 2>/dev/null | grep -q caffeinate && kill "$P" 2>/dev/null
+  rm -f "$PID_FILE"
+fi
 ```
 
 ### Optional metric autoresearch mode
@@ -497,8 +516,27 @@ Verify all prior gates passed (tests, lint, typecheck, simplify, review, visual,
 
 Both modes: end the summary with a **Judgment Calls** list (from progress.md) so the user can review decisions made without asking, then a **Lessons** list: one line per lesson written this run (`L{n}: {rule}`), marking any with **Recurred**. Write "Lessons: none" when there were none. A hard-failure stop report ends with both lists too.
 
+When every phase is complete, close with the next steps:
+
+```
+Next steps:
+  1. /spec-workflow:run-qa                  — optional whole-branch simplify + review pass
+  2. Push {branch} and open a pull request
+  3. /spec-workflow:audit-plans             — after the PR merges, records it and archives the plan
+```
+
+After a hard-failure stop, close instead with: "Fix the blocker, then run `/spec-workflow:implement-plan --plan {slug}` to continue from Phase {N}, or `/spec-workflow:plan-status {slug} --pause` to set the plan aside."
+
 ---
 
 ## Parallelization Rules
 
-**Do NOT parallelize**: Build agent slices (sequential by dependency), plan file updates.
+**Do parallelize** (one message, several tool calls):
+- The three Step 5 reviewers.
+- Step 0 reads: all plan files, the build files in 0b, and the plan memory calls in 0b.1.
+- Verification commands that don't share state (lint and typecheck alongside each other; tests only if the suite is safe to run concurrently with them).
+
+**Do NOT parallelize**:
+- Build agent slices: they run in dependency order, and each starts from the previous slice's commit.
+- Plan file updates: one writer, so concurrent edits never overwrite each other.
+- Anything after a step whose result decides it (a rework slice waits for the quality score; fixes wait for review).

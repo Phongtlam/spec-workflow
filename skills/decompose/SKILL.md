@@ -52,10 +52,10 @@ Use retrieved context to improve decomposition shape, sequencing, risk handling,
 Plans are independent: several can be open at once, in the same repo or different ones. There is no global active-plan pointer — never write one.
 
 1. If `--plan <name>` was given, glob `${PLANS_DIR}/*/` and match the slug (case-insensitive, partial match OK).
-2. Otherwise, get the current repo (`git rev-parse --show-toplevel`, else the working directory) and find open plans whose `spec.md` frontmatter has `repo:` or `workspace:` equal to that path. Prefer plans with no `task_plan.md` yet; if exactly one plan has none, use it without asking.
-
-A plan is **open** when it has no `task_plan.md` yet (spec stage), or its `task_plan.md` `status` is not `completed`. `spec.md` status never means finished.
+2. Otherwise, get the current repo (`git rev-parse --show-toplevel`, else the working directory) and find open plans whose `spec.md` frontmatter has `repo:` equal to that path, or whose `task_plan.md` has `repo:` or `workspace:` equal to it. Prefer plans with no `task_plan.md` yet; if exactly one plan has none, use it without asking.
 3. One match → use it. Several → AskUserQuestion listing them (plan name, author, status, updated date). None → stop with: "No plan found for this repo. Run `/spec-workflow:spec <plan-name>` to create a spec first, or pass `--plan <name>`."
+
+A plan is **open** when it has no `task_plan.md` yet (spec stage), or its `task_plan.md` `status` is neither `completed` nor `paused`. `spec.md` status never means finished.
 
 Once resolved, `{PLAN_DIR}` is this plan for the rest of the session. Name the plan in summaries so parallel sessions stay distinguishable.
 
@@ -80,7 +80,7 @@ If plan RAG is available, retrieve prior decomposition memory now. Prefer comple
 If `{PLAN_DIR}/task_plan.md` already exists:
 - Ask with AskUserQuestion: "A task plan already exists for this spec. Re-decompose from scratch (overwrites task_plan.md), or resume the existing plan?"
 - Re-decompose → continue to Step 4.
-- Resume → invoke `Skill("spec-workflow:resume-plan")` and stop.
+- Resume → invoke `Skill("spec-workflow:resume-plan")` with the plan's slug and stop.
 
 ---
 

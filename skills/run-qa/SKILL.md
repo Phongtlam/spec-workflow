@@ -1,6 +1,6 @@
 ---
 name: run-qa
-description: "Run /simplify and then your configured review skill(s) in a Ralph loop, fixing issues each pass. The review skill comes from SPEC_WORKFLOW_REVIEW_SKILL (default: pr-review-toolkit:review-pr). Use as a final quality pass before opening a PR."
+description: "Final quality pass before a PR: /simplify then your review skill(s) in a Ralph loop, fixing issues until a pass comes back clean. Review skill from SPEC_WORKFLOW_REVIEW_SKILL (default pr-review-toolkit:review-pr)."
 argument-hint: "[--max-iterations N] [--review <skill>[,<skill>...]]"
 user-invocable: true
 allowed-tools: Bash Read Edit Write Grep Glob Agent Skill
@@ -31,19 +31,19 @@ Do not silently substitute a different review skill.
 
 Parse `--max-iterations N` from `$ARGUMENTS` (default `3`).
 
-Build the pass list: `/simplify`, then each review skill in order (as `/<skill>`). Invoke ralph-loop with no completion promise, so it runs all N iterations:
+Build the pass list: `/simplify`, then each review skill in order (as `/<skill>`). Invoke ralph-loop with a completion promise, so it stops as soon as an iteration finds nothing left to fix. Quote the prompt so its commas and slashes stay one argument:
 
 ```
-Skill("ralph-loop:ralph-loop", args="run /simplify, then /{review skill 1}, then /{review skill 2}. Fix all issues found in each pass. --max-iterations {N}")
+Skill("ralph-loop:ralph-loop", args="'Run /simplify, then /{review skill 1}, then /{review skill 2}. Fix every issue found in each pass and commit nothing you have not verified. If this whole iteration changed no code because no pass found an issue worth fixing, output <promise>QA CLEAN</promise>.' --max-iterations {N} --completion-promise 'QA CLEAN'")
 ```
 
-With one review skill, the args are `run /simplify, then /{review skill}. Fix all issues found in each pass. --max-iterations {N}`.
+With one review skill, drop the `then /{review skill 2}` part.
 
-Each iteration runs the full pipeline. Without `--completion-promise`, Ralph loop always runs exactly `--max-iterations` iterations.
+Each iteration runs the full pipeline. The loop ends at the first clean iteration, or after `--max-iterations`. Only output the promise when it is true: an iteration that fixed anything is not clean, even if the fixes were small.
 
 ## Step 3: Report
 
-After the loop, summarize per pass: issues found, issues fixed, anything left unfixed with the reason. Name the review skills that ran.
+After the loop, summarize per pass: issues found, issues fixed, anything left unfixed with the reason. Name the review skills that ran, how many iterations ran, and whether the loop ended clean or hit `--max-iterations`.
 
 ## Critical Rule
 
