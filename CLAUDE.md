@@ -51,6 +51,7 @@ These were deliberate decisions. Don't undo them without the owner's say-so.
   - `SPEC_WORKFLOW_REVIEW_SKILL` — review skill(s) for `run-qa`, comma-separated; default `pr-review-toolkit:review-pr`
   - `SPEC_WORKFLOW_RAG` — MCP server for plan memory; default `obsidian-plan-rag`, `none` to turn off
 - **Namespace every reference** to this plugin's skills and agent: `/spec-workflow:spec`, `Skill("spec-workflow:resume-plan")`, `subagent_type: "spec-workflow:build-agent"`.
+- **Plans have three lifecycle statuses that matter to lookup:** `completed` and `paused` plans are skipped when a skill or hook matches plans by repo; `--plan <name>` still finds them. Archived plans in `completed-plans/` remain part of plan memory.
 - **Plan memory is an API, not a server.** Skills call the plan memory tools (`similar_plans`, `repo_memory`, `search_knowledge`, `get_plan_context`, `refresh_index`, `index_status`) on the server named by `SPEC_WORKFLOW_RAG`. Keep the Plan RAG Policy text the same in `spec`, `decompose` and `implement-plan`, and keep the API table in the README in step with it.
 - **Never silently substitute.** If a configured skill or plugin is missing, stop and say which one, with the fix.
 - **Ask before changing anything of the user's**: settings, installed plugins, or plan statuses and archives.
@@ -66,7 +67,7 @@ Keep this table, setup Step 3/3b and the README in sync. `dev/check.sh` verifies
 | planning-with-files | `spec`, `decompose`, `resume-plan` | required plugin | `claude plugin marketplace add OthmanAdi/planning-with-files`, then `claude plugin install planning-with-files@planning-with-files` |
 | ralph-loop | `implement-plan`, `run-qa` | required plugin | `claude plugin marketplace add anthropics/claude-plugins-official`, then `claude plugin install ralph-loop@claude-plugins-official` |
 | pr-review-toolkit | `run-qa` (default review skill) | plugin, when the default is used | `claude plugin install pr-review-toolkit@claude-plugins-official` |
-| `simplify` skill | `run-qa` | built into Claude Code | `claude update` if missing |
+| `simplify` skill | `implement-plan`, `run-qa` | built into Claude Code | `claude update` if missing |
 | Explore subagent | `spec` | built into Claude Code | — |
 | `git` | all plan skills, hooks | CLI, required | — |
 | `gh` | `audit-plans` | CLI, optional (falls back to `git log`) | — |
@@ -77,7 +78,7 @@ A fresh Claude config has no `claude-plugins-official` marketplace, and installi
 
 ## Testing
 
-`dev/check.sh` covers manifests, frontmatter, README and setup coverage, forbidden references, the hook script and the version bump.
+`dev/check.sh` covers manifests, frontmatter, README and setup coverage, forbidden references, word-for-word Root Resolution and Plan RAG Policy text across skills, the hook script (including Phase 1 vs 10 and paused plans) and the version bump.
 
 To test what a new user gets, install from GitHub into a throwaway config so nothing local is involved:
 

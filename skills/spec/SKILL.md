@@ -4,6 +4,7 @@ description: Research context (Jira, Figma, Confluence, codebase), write a spec.
 argument-hint: "<plan-name> [--jira <ticket>] [--figma <url>] [--confluence <url>] [--repos <path1,path2>]"
 user-invocable: true
 allowed-tools: Write Edit Read Glob Grep Bash AskUserQuestion Agent
+model: opus
 ---
 
 # Spec — Research + Synthesize + Approve
@@ -20,7 +21,7 @@ After approval, user runs `/spec-workflow:decompose` to break the spec into phas
 
 ### Model Strategy
 
-This skill is where the hard thinking happens — understanding the problem, synthesizing across multiple sources, and making architectural decisions. **Use Opus for all steps.** A better spec = simpler implementation = less total cost.
+This skill is where the hard thinking happens — understanding the problem, synthesizing across multiple sources, and making architectural decisions, so it runs on Opus (`model: opus` in its frontmatter). A better spec = simpler implementation = less total cost.
 
 When launching Agent subagents (e.g., codebase exploration in Step 8d), use `model: "opus"` to ensure deep analysis of patterns, architecture, and potential pitfalls.
 
@@ -118,9 +119,9 @@ Read the `findings.md` template — if several cached versions match, use the fi
 
 Plans are independent — several can be open at once, even in the same repo. Never pause or modify another plan.
 
-A plan is **open** when it has no `task_plan.md` yet (spec stage), or its `task_plan.md` `status` is not `completed`. `spec.md` status never means finished.
+A plan is **open** when it has no `task_plan.md` yet (spec stage), or its `task_plan.md` `status` is neither `completed` nor `paused`. `spec.md` status never means finished.
 
-If `$ARGUMENTS` is empty and the current repo already has open plans (matching `repo:` or `workspace:` in `spec.md` or `task_plan.md`), ask with AskUserQuestion: "This repo has open plans: **{name} ({author})**, …. Start a new spec, or continue one of them?" If they choose to continue one, follow **Continuing an Existing Plan** (Step 5) for it and stop. Otherwise continue to Step 2.
+If `$ARGUMENTS` is empty and the current repo already has open plans (matching `repo:` in `spec.md`, or `repo:` or `workspace:` in `task_plan.md`; only `task_plan.md` ever has `workspace:`), ask with AskUserQuestion: "This repo has open plans: **{name} ({author})**, …. Start a new spec, or continue one of them?" If they choose to continue one, follow **Continuing an Existing Plan** (Step 5) for it and stop. Otherwise continue to Step 2.
 
 ---
 

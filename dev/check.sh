@@ -71,6 +71,28 @@ STATE=$(grep -rnE '(~|\$HOME|CLAUDE_CONFIG_DIR[^/]*)/\.?claude/' skills agents s
 [ -z "$STATE" ] && ok "no shared state files under ~/.claude" || fail "shared state under ~/.claude (use the plan folder instead):
 $STATE"
 
+# 6c. Shared sections stay word-for-word the same across skills (CLAUDE.md design rules)
+# section FILE START END: lines from the one starting with START up to (not including)
+# the next one starting with END, "---" or "## ", trailing blank lines dropped.
+section() {
+  awk -v s="$2" -v e="$3" '
+    on && (index($0, e) == 1 || index($0, "---") == 1 || index($0, "## ") == 1) { exit }
+    index($0, s) == 1 { on = 1 }
+    on { print }' "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+}
+BAD=0
+ROOT_REF=$(section skills/spec/SKILL.md "## Root Resolution" "---")
+for f in $(grep -l '^## Root Resolution' skills/*/SKILL.md); do
+  [ "$(section "$f" "## Root Resolution" "---")" = "$ROOT_REF" ] \
+    || { fail "$f: Root Resolution differs from skills/spec/SKILL.md"; BAD=1; }
+done
+RAG_REF=$(section skills/spec/SKILL.md "Plan memory comes from" "Use it opportunistically")
+for f in skills/decompose/SKILL.md skills/implement-plan/SKILL.md; do
+  [ "$(section "$f" "Plan memory comes from" "Use it opportunistically")" = "$RAG_REF" ] \
+    || { fail "$f: Plan RAG Policy differs from skills/spec/SKILL.md"; BAD=1; }
+done
+[ $BAD -eq 0 ] && ok "Root Resolution and Plan RAG Policy text consistent across skills"
+
 # 7. Hook script: syntax, and a fixture run that must find exactly one plan
 if sh -n scripts/plan-hook.sh; then
   T=$(mktemp -d)
@@ -80,6 +102,14 @@ if sh -n scripts/plan-hook.sh; then
     "$REPO" > "$T/root/plans/demo/task_plan.md"
   OUT=$(cd "$T/repo" && SPEC_WORKFLOW_ROOT="$T/root" sh "$OLDPWD/scripts/plan-hook.sh" prompt)
   echo "$OUT" | grep -q "plans/demo — Phase 1 active" && ok "hook script finds plan by repo" || fail "hook script fixture failed: $OUT"
+  # Phase 1 must not pick up Phase 10's tasks
+  printf -- '### Phase 10: Later\n**Status:** pending\n- [ ] a\n- [ ] b\n' >> "$T/root/plans/demo/task_plan.md"
+  OUT=$(cd "$T/repo" && SPEC_WORKFLOW_ROOT="$T/root" sh "$OLDPWD/scripts/plan-hook.sh" stop)
+  echo "$OUT" | grep -q "(0/1 tasks)" && ok "hook script keeps Phase 1 apart from Phase 10" || fail "hook phase matching: $OUT"
+  # Paused plans are skipped
+  sed -i.bak 's/^status: active/status: paused/' "$T/root/plans/demo/task_plan.md"
+  OUT=$(cd "$T/repo" && SPEC_WORKFLOW_ROOT="$T/root" sh "$OLDPWD/scripts/plan-hook.sh" prompt)
+  [ -z "$OUT" ] && ok "hook script skips paused plans" || fail "hook script printed for a paused plan: $OUT"
   rm -rf "$T"
 else
   fail "scripts/plan-hook.sh has a syntax error"
