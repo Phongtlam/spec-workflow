@@ -50,8 +50,8 @@ This skill uses the GitHub CLI. If `gh auth status` fails, tell the user to inst
 5. Glob `${PLANS_DIR}/*/spec.md` for folders with **no** `task_plan.md`. These are spec-only plans: read `plan:`, `author:`, `status:` and `updated:` from spec.md.
 
 Categorize every plan into one of these buckets:
-- **already-audited**: `status: completed` AND `artifacts.md` exists → skip entirely
-- **needs-artifacts**: `status: completed` BUT no `artifacts.md` → needs PR lookup + artifacts file
+- **already-audited**: `status: completed` AND `artifacts.md` exists → nothing to verify; offer it for archiving in Step 6
+- **needs-artifacts**: `status: completed` BUT no `artifacts.md`. `/spec-workflow:implement-plan` sets `completed` when the build finishes, not when the PR merges, so verify the merge exactly like an audit-candidate
 - **audit-candidate**: any other status (`active`, `paused`, `in_progress`, or missing) → needs full audit
 - **spec-only**: a spec.md with no task_plan.md. Never built, so there is no PR to find. List it as `stale spec` when `updated:` is more than 30 days ago, otherwise `spec in progress`. Report only: never archive, delete or change it. Suggest `/spec-workflow:decompose --plan {slug}` for an approved spec, or deleting the folder by hand if it is abandoned.
 
@@ -61,91 +61,92 @@ Present a summary table to the user:
 ```
 | Plan | Author | Status | Has artifacts.md | Action |
 |------|--------|--------|-------------------|--------|
-| ... | ... | completed | Yes | Skip (already audited) |
-| ... | ... | completed | No | Find PRs, write artifacts |
+| ... | ... | completed | Yes | Offer to archive |
+| ... | ... | completed | No | Built — verify the merge |
 | ... | ... | active | — | Audit for completion |
 | ... | ... | paused | — | Audit for completion |
 | ... | ... | spec (draft) | — | Stale spec — review manually |
 ```
 
-If there are no audit-candidates and no needs-artifacts plans, list any spec-only plans, then say "All plans are up to date. Nothing to audit." and stop.
+If there are no audit-candidates and no needs-artifacts plans, list any spec-only plans. Then go to Step 6 if there are already-audited plans to archive; otherwise say "All plans are up to date. Nothing to audit." and stop.
 
-## Step 2: Audit Candidates via Parallel Agents
+## Step 2: Verify Merges via Parallel Agents
 
-For each **audit-candidate** plan, dispatch an Agent (model: sonnet) to verify whether it's actually completed. Group plans by repo when possible to reduce redundant git operations.
-
-Each agent MUST:
-1. Read the full `task_plan.md` to understand all phases and completion status
-2. Check if the repo exists locally: `ls {repo_path}`
-3. If repo exists, search for merged PRs:
-   - `cd {repo_path} && gh pr list --state merged --search "{search_terms}" --limit 5 --json number,title,url,mergedAt,baseRefName,state`
-   - Also: `git log --oneline -20 --all --grep="{keyword}"`
-4. **CRITICAL: Verify the PR is on the default branch.** For each candidate PR:
-   - `gh pr view {PR_NUMBER} --json mergedAt,baseRefName,state,mergeCommit`
-   - OR: `git log {default branch} --oneline --grep="{PR_TITLE_OR_KEYWORD}" -5`
-   - The PR must show `state: MERGED` AND `baseRefName` equal to the repo's default branch
-5. Return a structured report:
-   ```
-   Plan: {name}
-   Phases: {completed}/{total}
-   PR: #{number} — {title}
-   PR URL: {url}
-   Merged: {date}
-   Base branch: {default branch}
-   Merge verified: {Yes — commit {hash} found on default branch / No — PR not merged}
-   Key commits: {hash} {description}, ...
-   Recommendation: {completed / in progress / paused / abandoned}
-   Reasoning: {one line}
-   ```
+For each **audit-candidate** and **needs-artifacts** plan, dispatch an Agent (`subagent_type: "general-purpose"`, `model: "sonnet"`) with the prompt below. Group plans by repo when possible, and run `git -C {repo} fetch origin` once per repo first, so a stale local branch doesn't hide a merge.
 
 **Agent prompt template:**
 ```
-Audit this spec-workflow plan to determine if it should be marked "completed".
+Check whether this spec-workflow plan has been delivered: built, and merged to the default branch. Do not edit any file.
 
 Plan folder: {plan_folder_path}
+Plan slug: {folder name}
 Repo: {repo_path}
-Default branch: {detected default branch, or "detect it" if unknown}
+Default branch: {detected default branch, or "unknown"}
 Related repos: {related_repos or "none"}
 
-1. Read the full task_plan.md
-2. Check if repo exists, search for merged PRs
-3. If related_repos are listed, also search those repos for PRs related to this plan
-4. VERIFY the PR landed on the default branch: run `gh pr view NNN --json mergedAt,baseRefName,state,mergeCommit` and confirm baseRefName is the default branch. If the default branch is unknown, detect it with `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`, else `git symbolic-ref --short refs/remotes/origin/HEAD`
-5. Check git log on default branch for the merge commit
+1. Read task_plan.md in full. Count the phases and the completed ones. Take the branch name from the "Workspace:" lines in progress.md; it is usually the plan slug. If task_plan.md has a "## Delivery" section, start from the PRs it names, but verify them the same way.
+2. Check that the repo exists locally. If not, report "repo unavailable" and stop.
+3. Find merged PRs, running gh inside the repo. Try the branch first:
+   gh pr list --state merged --head {branch} --json number,title,url,mergedAt,baseRefName,mergeCommit
+   Only if that is empty, search by keyword:
+   gh pr list --state merged --search "{search terms}" --limit 10 --json number,title,url,mergedAt,baseRefName,mergeCommit
+   A keyword hit counts only if its title or changed files match what the plan built.
+4. Verify each PR: state MERGED and baseRefName equal to the default branch.
+   If no PR is found, or gh is unavailable, take the plan's commit hashes from progress.md and run:
+   git merge-base --is-ancestor {hash} origin/{default branch}
+   If none are recorded, use: git log origin/{default branch} --oneline --grep="{keyword}"
+   If the plan's last commit is on the default branch, the merge is verified: report "PR: none (direct commits)".
+   If gh is unavailable and the hashes are not ancestors, it may be a squash or rebase merge. Run:
+   git log origin/{default branch} --oneline -- {files the plan's commits added or changed}
+   If a commit newer than the plan's first commit touches the same files, report "Unable to verify — possible squash merge {hash}"; otherwise report No.
+   If {branch} still exists locally or on origin and is not the default branch, also run:
+   git log --oneline origin/{default branch}..{branch}
+   A commit there that is newer than the merge, or than the last commit in progress.md, is undelivered work: report "Merge verified: No — {n} later commits on {branch}".
+   Commits found only with --all, or on another branch, are not evidence of a merge.
+5. Repeat steps 2-4 for each related repo.
 
-Return a structured report with: plan name, phases total/completed, PR info (number, title, URL, merge date, base branch) for ALL repos, merge verification, key commits, recommendation (completed/in progress/paused/abandoned), one-line reasoning. Use "in progress" when phases are incomplete and there is recent work (commits or an open PR) but nothing merged to the default branch yet.
+Report in this format:
+Plan: {name}
+Phases: {completed}/{total}
+PR: #{number} — {title} — {url}   (one line per PR, or "none")
+Merged: {date}
+Base branch: {branch}
+Merge verified: {Yes — commit {hash} on origin/{default branch} | No — reason | Unable to verify — reason}
+Key commits: {hash} {description}, ...
+Recommendation: {completed | built, not merged | in progress | paused | abandoned}
+Reasoning: {one line}
+
+Use "built, not merged" when every phase is complete but the merge is not verified. Use "in progress" when phases are incomplete and there is recent work (commits or an open PR). Use "completed" only when the merge is verified.
 ```
 
-## Step 3: Find PRs for Needs-Artifacts Plans
-
-For plans that are already `status: completed` but missing `artifacts.md`, also dispatch agents to find their PRs. Same verification requirements — confirm PRs are on the default branch.
-
-If the plan already has a `## Delivery` section inline in task_plan.md, the agent should extract that data instead of searching git.
-
-## Step 4: Present Findings and Confirm Completions
+## Step 3: Present Findings and Confirm Completions
 
 After all agents return, present the results to the user:
 
 ```
 ## Audit Results
 
-| Plan | Phases | PR | Merged | Verified on main | Recommendation |
+| Plan | Phases | PR | Merged | Verified on default branch | Recommendation |
 |------|--------|----|--------|-------------------|----------------|
 | ... | 7/7 | #158 | 2026-04-13 | Yes | completed |
+| ... | 4/4 | #161 (open) | — | No | built, not merged |
 | ... | 2/5 | none | — | — | in progress |
 ```
 
-For plans recommended as **completed** with verified merges, use AskUserQuestion (multiSelect) to confirm. This is the one confirmation for status changes: Steps 5 and 6 act only on the plans selected here and do not ask again.
+For plans recommended as **completed** with verified merges, use AskUserQuestion (multiSelect) to confirm. This is the one confirmation for status changes: Steps 4 and 5 act only on the plans selected here and do not ask again.
 - Question: "These plans have PRs verified merged to their default branch. Which ones should be marked completed?"
-- Options: one per plan, labeled as `{plan name} ({author}) — PR #{number} merged to {branch} {date}`
+- AskUserQuestion takes 2-4 options. With one plan, offer "Yes" and "No". With more than four, print a numbered list and ask the user to reply with the numbers.
+- Options: one per plan, labeled as `{plan name} ({author}) — PR #{number} merged to {branch} {date}` (or `direct commits, {hash}` when there is no PR)
 
 Plans where the PR is NOT verified on the default branch: flag as "PR not on default branch — review manually" and do NOT include in the confirmation list.
 
+Plans whose merge could not be checked at all ("Unable to verify", for example because the repo is not on this machine): list them separately. If the user says one is done, treat it as confirmed and record that in artifacts.md as shown in Step 4.
+
 Plans the user doesn't select stay as-is: no artifacts.md, no status change.
 
-## Step 5: Write artifacts.md
+## Step 4: Write artifacts.md
 
-For each confirmed plan (from Step 4) and each needs-artifacts plan (from Step 3):
+For each plan confirmed in Step 3, and no others:
 
 Create `artifacts.md` in the plan folder:
 
@@ -167,7 +168,7 @@ tags:
 | PR | [#{number} — {title}]({url}) |
 | Merged | {YYYY-MM-DD} |
 | Base branch | {default branch} |
-| Merge verified | Yes — commit {hash} found on default branch |
+| Merge verified | {Yes — commit {hash} found on default branch \| No — confirmed manually by the user on {today}} |
 | Key commits | `{hash}` {description} |
 | | `{hash}` {description} |
 ```
@@ -178,46 +179,39 @@ If the plan has multiple PRs, list them all in the table.
 1. Extract the data from it into the new artifacts.md
 2. Remove the `## Delivery` section from task_plan.md (use Edit to delete it)
 
-## Step 6: Update Plan Statuses
+## Step 5: Update Plan Statuses
 
-For each plan the user selected in Step 4 (and no others):
+For each plan the user confirmed in Step 3 (and no others):
 - Read task_plan.md
 - Update frontmatter: `status: completed` and `updated: {today}`
 
 Plans where the merge was NOT verified were never offered; list them as "Skipped — PR not verified on default branch. Review manually."
 
-## Step 7: Archive Completed Plans
+## Step 6: Archive Completed Plans
 
 After all artifacts are written and statuses updated:
 
-1. Collect ALL plans now marked `status: completed` (both newly confirmed and previously completed).
-2. **Leftover worktrees.** For each of these plans with a `workspace:` path that still exists and differs from `repo:`, check it with `git -C {workspace} status --porcelain`. Ask once with AskUserQuestion (multiSelect), listing only the clean ones: "Remove these worktrees? Their branches are merged." On yes, run `git -C {repo} worktree remove {workspace}` for each selected one; never pass `--force` and never delete the branch. List worktrees with uncommitted changes as "kept — has uncommitted changes". Also delete a leftover `{plan_folder}/.caffeinate.pid`.
+1. Collect the plans that have `status: completed` **and** an `artifacts.md` (newly confirmed or audited earlier). List completed plans without one as "built, PR not merged yet" and leave them in place.
+2. **Leftover worktrees.** For each of these plans with a `workspace:` path that still exists and differs from `repo:`, check it with `git -C {workspace} status --porcelain --ignored`. A worktree is clean when only ignored files (`!!`) are listed. Skip any plan whose artifacts.md says the merge was not verified. Ask once with AskUserQuestion (multiSelect), listing only the clean ones: "Remove these worktrees? Their branches are merged." Removing one also deletes its ignored files, so name any that are not dependencies or build output (such as `.env*` or `*.db`) in that option's description. On yes, run `git -C {repo} worktree remove {workspace}` for each selected one; never pass `--force` and never delete the branch. List worktrees with uncommitted changes as "kept — has uncommitted changes". Also delete a leftover `{plan_folder}/.caffeinate.pid`.
 3. Present the list and use AskUserQuestion: "Move these completed plans to `${ARCHIVE_DIR}/`?"
    - Options: "Yes, move all", "Let me pick which ones", "No, keep them in plans/"
-4. If "Let me pick": use AskUserQuestion with multiSelect listing each plan.
+4. If "Let me pick": ask which ones, with the same 2-4 option limit as Step 3.
 5. If confirmed:
    - `mkdir -p "${ARCHIVE_DIR}"`
-   - `mv "{plan_folder}" "${ARCHIVE_DIR}/{folder_name}"`
+   - If `${ARCHIVE_DIR}/{folder_name}` already exists, use `{folder_name}-{today}` as the target (then `-2`, `-3`) and say so. Never move a plan into or over an existing folder.
+   - `mv "{plan_folder}" "${ARCHIVE_DIR}/{target}"`
 6. Archived plans stay part of plan memory: their spec, findings and lessons are what later plans learn from. If `SPEC_WORKFLOW_RAG` is not `none` and that server is connected with a `refresh_index` tool, call it once so the moved paths are indexed. A failure is reported, never fatal. Remind the user that their plan memory server must index `${ARCHIVE_DIR}` as well as `${PLANS_DIR}` (see the README's plan memory API).
 7. Report what was moved and which worktrees were removed.
 
 ## Edge Cases
 
-- **Repo doesn't exist locally**: Note "repo unavailable — unable to verify merge" in artifacts. Still allow user to confirm completion manually if they know the work is done.
-- **No PRs found**: Search `git log` for relevant commits. If found, use commit info in artifacts. If nothing found, note "No PR or commits found" and recommend "paused" or "abandoned".
-- **Plan has `## Delivery` inline in task_plan.md**: Extract to artifacts.md, remove from task_plan.md.
-- **Plan still being built** (incomplete phases, recent commits, nothing merged): recommend `in progress`, write nothing, change nothing.
-- **All plans already audited**: "All plans are up to date. Nothing to audit." Stop.
-- **PR exists but NOT merged to the default branch** (e.g., merged to a feature branch, or still open): Flag clearly — do NOT recommend as completed.
-- **Multiple PRs for one plan**: Include all in artifacts.md table.
+- **Repo doesn't exist locally**: report "repo unavailable — unable to verify merge" (see Step 3 for manual confirmation).
+- **No PRs or commits found**: say so and recommend "paused" or "abandoned", or "built, not merged" when every phase is complete.
 - **Default branch can't be detected** by any method in "GitHub CLI and Default Branch": report "default branch unknown — unable to verify merge" and do not recommend completed.
-- **Spec-only plan**: report it, change nothing (see Step 1).
 
 ## Guidelines
 
 - Always verify against the actual default branch — never trust plan status alone.
-- User confirmation is required at three points, each asked once: (1) which plans to mark completed (Step 4), (2) which worktrees to remove (Step 7), (3) which plans to archive (Step 7).
-- Keep agent prompts focused — one clear task per agent, structured output format.
-- Use sonnet model for agents to balance speed and cost.
+- User confirmation is required at three points, each asked once: (1) which plans to mark completed (Step 3), (2) which worktrees to remove (Step 6), (3) which plans to archive (Step 6).
 - Absolute paths everywhere — no relative paths.
 - Today's date for all timestamps: use the current date at runtime.

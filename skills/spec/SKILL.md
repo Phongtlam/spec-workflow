@@ -3,7 +3,7 @@ name: spec
 description: Research context (Jira, Figma, Confluence, codebase), write a spec.md with approval gate, and save findings.md to the plan root folder. Downstream skills (/spec-workflow:decompose, /spec-workflow:implement-plan) find the plan by repo or --plan.
 argument-hint: "<plan-name> [--jira <ticket>] [--figma <url>] [--confluence <url>] [--repos <path1,path2>]"
 user-invocable: true
-allowed-tools: Write Edit Read Glob Grep Bash AskUserQuestion Agent
+allowed-tools: Write Edit Read Glob Grep Bash AskUserQuestion Agent Skill
 model: opus
 ---
 
@@ -18,13 +18,6 @@ Flow:
 3. **Spec gate** — write spec.md, lock in open questions one at a time, get user approval (Steps 9-10)
 
 After approval, user runs `/spec-workflow:decompose` to break the spec into phases.
-
-### Model Strategy
-
-This skill is where the hard thinking happens — understanding the problem, synthesizing across multiple sources, and making architectural decisions, so it runs on Opus (`model: opus` in its frontmatter). A better spec = simpler implementation = less total cost.
-
-When launching Agent subagents (e.g., codebase exploration in Step 8d), use `model: "opus"` to ensure deep analysis of patterns, architecture, and potential pitfalls.
-
 
 ## Root Resolution
 
@@ -92,17 +85,6 @@ Use it opportunistically. Start with `refresh_index` or `index_status` when fres
 
 Log any "unavailable" message in findings. Do not shell out to duplicate DB logic inside this skill.
 
-## Recursive Quality Policy
-
-Use bounded generator-evaluator loops for generated planning artifacts. The pattern is:
-
-1. Generate the draft artifact.
-2. Evaluate it against the stage rubric.
-3. Revise only the weaknesses found by the evaluator.
-4. Repeat until the artifact meets the threshold or the iteration limit is reached.
-
-Defaults: max 2 quality iterations per artifact, score each rubric axis 0-2, require at least 10/12 total and no axis scored 0. Prefer concrete criteria over subjective "better/worse" feedback. The evaluator can be the same model with a fresh pass over the artifact, but it must produce structured findings. Ask the user only when the evaluator finds a scope, product, or safety decision that cannot be inferred from provided context.
-
 ### Template Loading
 
 **Load planning-with-files templates once** at the start of Step 8, before any research:
@@ -121,7 +103,7 @@ Plans are independent — several can be open at once, even in the same repo. Ne
 
 A plan is **open** when it has no `task_plan.md` yet (spec stage), or its `task_plan.md` `status` is neither `completed` nor `paused`. `spec.md` status never means finished.
 
-If `$ARGUMENTS` is empty and the current repo already has open plans (matching `repo:` in `spec.md`, or `repo:` or `workspace:` in `task_plan.md`; only `task_plan.md` ever has `workspace:`), ask with AskUserQuestion: "This repo has open plans: **{name} ({author})**, …. Start a new spec, or continue one of them?" If they choose to continue one, follow **Continuing an Existing Plan** (Step 5) for it and stop. Otherwise continue to Step 2.
+If `$ARGUMENTS` is empty and the current repo already has open plans (matching `repo:` in `spec.md`, or `repo:` or `workspace:` in `task_plan.md`; only `task_plan.md` ever has `workspace:`), ask with AskUserQuestion: "This repo has open plans: **{name} ({author})**, …. Start a new spec, or continue one of them?" If they choose to continue one, follow **Continuing an Existing Plan** (Step 5) for it and do not go on to Step 2. Otherwise continue to Step 2.
 
 ---
 
@@ -146,7 +128,9 @@ If `$ARGUMENTS` is empty, skip flag parsing and ask the user for a plan name wit
 
 Run `git rev-parse --show-toplevel 2>/dev/null`. If detected, use as the primary `repo` path and confirm with the user. If not, ask: "What repo/project is this plan for? (path or 'none')"
 
-If `--repos` was provided, split on commas and store as `related_repos`. Validate each path exists. If any path is invalid, warn and skip it.
+Hooks and skills compare `repo` as an exact string, so store the output of `git -C {path} rev-parse --show-toplevel`. If the path is not a git repo, store its absolute path without a trailing slash; for 'none', store `""`.
+
+If `--repos` was provided, split on commas and store absolute paths as `related_repos`. Validate each path exists. If any path is invalid, warn and skip it.
 
 ---
 
@@ -161,12 +145,17 @@ Lowercase the plan name, replace spaces/underscores with hyphens, remove special
 ## Step 5: Check if Plan Folder Already Exists
 
 If `${PLANS_DIR}/{slug}/` exists:
-- If `spec.md` exists inside: enter **update mode** — "A spec already exists for this plan. Re-research and update it, or resume from where you left off?" Re-research → continue to Step 7 (will overwrite spec.md + findings.md). Resume → follow **Continuing an Existing Plan** below.
+- If `spec.md` exists inside, show that plan's name, author and repo, then ask: "A plan with this name already exists. Continue it, re-research and update it, or use a different name?"
+  - Continue → follow **Continuing an Existing Plan** below.
+  - Different name → ask for one and go back to Step 4.
+  - Re-research → continue to Step 7. Rewrite spec.md, but keep `author`, `created`, `repo` and `related_repos` from the existing files (Step 3 may have detected a worktree; add any new `--repos`) and merge into findings.md instead of overwriting it: `/spec-workflow:implement-plan` adds discoveries there. If `task_plan.md` exists, say before starting that its phases will be out of date, set `status: paused` in it so no skill or hook picks it up by repo (Re-decompose makes it active again), and end Step 11 with: "Run `/spec-workflow:decompose --plan {slug}` and choose Re-decompose before building."
 - If no spec.md: ask "A plan folder exists but has no spec. Continue creating the spec here?"
 
+If `${PLAN_ROOT}/completed-plans/{slug}/` exists, an archived plan has this name: add `-2` (or the next free number) to the slug and say so. If `${PLANS_DIR}/{slug}-2/` (or a higher number) is already open, treat it as the existing plan and ask the question above instead.
+
 **Continuing an Existing Plan** — pick the next step from the plan's stage:
+- `spec.md` is `status: draft` (even if `task_plan.md` exists) → set `{PLAN_DIR}` to that folder, read `spec.md` and `findings.md`, and continue at Step 9c (open questions), then Step 10. If `task_plan.md` exists, end Step 11 with the Re-decompose line above.
 - `task_plan.md` exists → invoke `Skill("spec-workflow:resume-plan")` with the plan's slug and stop.
-- `spec.md` is `status: draft` → set `{PLAN_DIR}` to that folder, read `spec.md` and `findings.md`, and continue at Step 9c (open questions), then Step 10.
 - `spec.md` is `status: approved` → stop with: "This spec is approved. Run `/spec-workflow:decompose --plan {slug}` to break it into phases."
 
 ---
@@ -176,6 +165,8 @@ If `${PLANS_DIR}/{slug}/` exists:
 ```bash
 mkdir -p "${PLANS_DIR}/{slug}"
 ```
+
+This folder is `{PLAN_DIR}` from here on.
 
 ---
 
@@ -210,7 +201,7 @@ Before external research, query the plan RAG if available (see Plan RAG Policy):
 1. Call `similar_plans` with a compact text packet: plan name, user description, Jira summary if known, repo basename, and important domain keywords.
 2. For the top relevant completed or active plans, call `get_plan_context` only when the search snippet is clearly useful.
    If the server provides `search_knowledge`, also call it once with the domain keywords to find related notes and docs outside the plans; keep only clearly relevant hits.
-3. Add concise findings to `findings.md` with citations like `{filePath}:{sourceLineStart}-{sourceLineEnd}`.
+3. Keep concise findings, with citations like `{filePath}:{sourceLineStart}-{sourceLineEnd}`, for Step 8e to write.
 4. Use prior memory as context, not authority. Current Jira/Figma/code evidence wins when sources conflict.
 
 ### Resolve Atlassian cloudId (if Jira or Confluence context provided)
@@ -243,7 +234,7 @@ Record under **Design System Findings** → **Extracted Values** in findings.md.
 
 **8c. Confluence** (if URL provided): Fetch via Atlassian MCP (`getConfluencePage`, request markdown format). Capture spec content, requirements, architecture notes.
 
-**8d. Codebase** (if repo detected): Launch an Agent (subagent_type: Explore) to search the repo for patterns relevant to the plan — existing components, test patterns, routing, API patterns, key files.
+**8d. Codebase** (if repo detected): Launch an Agent (`subagent_type: "Explore"`, `model: "opus"`: a better spec makes the build cheaper) for the primary repo and one for each `related_repos` path, in parallel, to search the repo for patterns relevant to the plan — existing components, test patterns, routing, API patterns, key files.
 
 ### 8e. Write findings.md
 
@@ -252,15 +243,16 @@ Using the findings.md template loaded earlier, populate sections:
 - **Research Findings**: From codebase exploration — existing patterns, relevant files, tech stack
 - **Design System Findings**: From Figma — component names, token names, variant states, library sources. Include **Extracted Values** subsection with concrete design values.
 - **Technical Decisions**: Obvious architecture choices (leave empty if too early)
+- **Prior Plan Memory**: From Step 8.0, with citations, plus any "unavailable" messages (omit when plan memory is off)
 - **Resources**: Jira URL, Figma URL, Confluence URL, key file paths
 
-Prepend frontmatter (see Shared Conventions) and write to `{PLAN_DIR}/findings.md`.
+Prepend frontmatter (see Shared Conventions) and write to `{PLAN_DIR}/findings.md`. When re-researching, merge into the existing file and keep the frontmatter fields named in Step 5.
 
 ---
 
 ## Step 9: Write spec.md
 
-Synthesize research into a concise spec. Prepend frontmatter (see Shared Conventions, `status: draft`). Write to `{PLAN_DIR}/spec.md`.
+Synthesize research into a concise spec. Prepend frontmatter (see Shared Conventions, `status: draft`). Write to `{PLAN_DIR}/spec.md`. When re-researching, keep the frontmatter fields named in Step 5, every **Key Decisions** row and every `(deferred by user)` question. If new research contradicts one, add it to **Open Questions** instead of changing it.
 
 ### Spec Structure
 
@@ -277,7 +269,7 @@ Synthesize research into a concise spec. Prepend frontmatter (see Shared Convent
 
 ## Step 9b: Spec Quality Loop
 
-Before showing the spec to the user, run the Recursive Quality Policy against `{PLAN_DIR}/spec.md`.
+Before showing the spec to the user, score `{PLAN_DIR}/spec.md` in a fresh pass, 0-2 per axis, with concrete findings rather than "better/worse". Revise only the weaknesses found. Ask the user only about a scope, product or safety decision that the context cannot answer.
 
 Rubric:
 
@@ -308,7 +300,7 @@ Before the approval gate, resolve every item in **Open Questions** and every `TB
    - Record it in **Key Decisions** (Decision, Options, Chosen = user's answer, Rationale = user's reason or the recommendation rationale). Replace any matching `TBD`.
    - Propagate the answer into affected sections (Success Criteria, Boundaries, Dependencies).
 4. If an answer makes later questions moot, drop them. If it raises a new question, append it to the queue and update N.
-5. If the user answers "defer" / "decide later", keep it in **Open Questions** marked `(deferred by user)` and move on.
+5. If the user answers "defer" / "decide later", keep it in **Open Questions** marked `(deferred by user)`, remove any matching `TBD` row from **Key Decisions**, and move on.
 
 Do not proceed to Step 10 until the queue is empty (every question answered or explicitly deferred).
 
@@ -347,5 +339,4 @@ Next step: Run /spec-workflow:decompose --plan {slug} to break this spec into im
 
 - Plan files go in the plan root at absolute paths. NEVER write plan files to the current working directory.
 - Always update the `updated` frontmatter date when modifying plan files.
-- If the plan root is an Obsidian vault, the frontmatter also enables Dataview queries like `TABLE plan, status FROM #plan WHERE repo CONTAINS "auth"`.
 - `/spec-workflow:decompose` and `/spec-workflow:implement-plan` find this plan by its `repo:` frontmatter or by `--plan {slug}`, so `repo` must be set whenever a repo exists.

@@ -1,23 +1,14 @@
 ---
 name: implement-plan
-description: Execute phases from a spec-workflow plan. Delegates BUILD to a build agent (Sonnet), runs 3-axis parallel REVIEW, handles quality gates, visual comparison, and ralph-loop recovery. Requires /spec-workflow:spec + /spec-workflow:decompose to have been run first.
+description: Execute phases from a spec-workflow plan. Delegates BUILD to a build agent (Sonnet), runs 3-axis parallel REVIEW, handles quality gates, visual comparison, and error recovery. Requires /spec-workflow:spec + /spec-workflow:decompose to have been run first.
 argument-hint: "[--plan <plan_name>] [--phase <phase_number>] [--figma <figma_url>] [--max-iterations <n>] [--max-quality-iterations <n>] [--quality-threshold <n>] [context...]"
 user-invocable: true
 allowed-tools: Write Edit Read Glob Grep Bash AskUserQuestion Skill Agent
 hooks:
-  UserPromptSubmit: 
+  UserPromptSubmit:
     - hooks:
         - type: command
-          command: "S=\"$CLAUDE_PLUGIN_ROOT/scripts/plan-hook.sh\"; [ -f \"$S\" ] || S=$(ls -t \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\"/plugins/cache/*/spec-workflow/*/scripts/plan-hook.sh 2>/dev/null | head -1); [ -f \"$S\" ] && sh \"$S\" prompt; true"
-  PostToolUse:
-    - matcher: "Write|Edit"
-      hooks:
-        - type: command
-          command: "S=\"$CLAUDE_PLUGIN_ROOT/scripts/plan-hook.sh\"; [ -f \"$S\" ] || S=$(ls -t \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\"/plugins/cache/*/spec-workflow/*/scripts/plan-hook.sh 2>/dev/null | head -1); [ -f \"$S\" ] && sh \"$S\" post-slice; true"
-  Stop:
-    - hooks:
-        - type: command
-          command: "S=\"$CLAUDE_PLUGIN_ROOT/scripts/plan-hook.sh\"; [ -f \"$S\" ] || S=$(ls -t \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\"/plugins/cache/*/spec-workflow/*/scripts/plan-hook.sh 2>/dev/null | head -1); [ -f \"$S\" ] && sh \"$S\" stop; true"
+          command: "S=\"$CLAUDE_PLUGIN_ROOT/scripts/plan-hook.sh\"; [ -f \"$S\" ] || S=$(ls \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\"/plugins/cache/*/spec-workflow/*/scripts/plan-hook.sh 2>/dev/null | sort -V | tail -1); [ -f \"$S\" ] && sh \"$S\"; true"
 ---
 
 # Implementation Plan — Execute Phases with Build Agent
@@ -43,7 +34,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 
 Plans are independent: several can be open at once, in the same repo or different ones. There is no global active-plan pointer — never write one.
 
-1. If `--plan <name>` was given, glob `${PLANS_DIR}/*/` and match the slug (case-insensitive, partial match OK).
+1. If `--plan <name>` was given, glob `${PLANS_DIR}/*/` and match the slug (case-insensitive; an exact match wins, else partial match OK).
 2. Otherwise, get the current repo (`git rev-parse --show-toplevel`, else the working directory) and find plans whose `task_plan.md` frontmatter has `repo:` or `workspace:` equal to that path and a `status` other than `completed` or `paused`. A paused plan runs only when named with `--plan`.
 3. One match → use it. Several → AskUserQuestion listing them (plan name, author, status, updated date). None → stop with: "No plan found for this repo. Run `/spec-workflow:spec` then `/spec-workflow:decompose` first, or pass `--plan <name>`."
 
@@ -101,8 +92,8 @@ Parse `$ARGUMENTS` for flags:
 | `--plan <name>` | Plan matching the current repo | Plan slug (partial match OK) |
 | `--phase <N>` | All incomplete phases | Specific phase number |
 | `--figma <url>` | Auto-detect from findings.md | Figma design URL for visual comparison |
-| `--max-iterations <N>` | `10` | Max ralph-loop iterations if triggered |
-| `--max-quality-iterations <N>` | `2` | Max evaluator-driven quality loop iterations per phase |
+| `--max-iterations <N>` | `10` | Max recovery attempts when a build agent fails (see Step 3.5) |
+| `--max-quality-iterations <N>` | `2` | Max rework loop-backs per phase (see Step 3.6) |
 | `--quality-threshold <N>` | `10` | Minimum score out of 12 for phase completion |
 
 Remaining text = additional context for the Spec step.
@@ -110,24 +101,8 @@ Remaining text = additional context for the Spec step.
 ### 0a. Resolve the plan
 
 1. Resolve the plan per **Plan Resolution** above, matching on `task_plan.md`.
-2. **Read ALL plan files** — task_plan.md, findings.md, progress.md, spec.md and lessons.md (if they exist). Log brief summary. Pass any lesson from lessons.md whose **Next time** applies to the coming slices to the build agent, the same way as plan memory citations. Lessons from other plans come from Step 0b.1. Lessons are context, not authority: spec.md, the repo's CLAUDE.md and current code win when they conflict.
-
-### 0a.1. Keep the computer awake
-
-Run once, right after the plan is resolved (macOS; skip silently if `caffeinate` is missing). Prevents display, idle, disk, and system sleep for the whole run. The 12h timeout is a safety net so it can never be left running forever. The PID file lives in the plan folder so parallel runs of different plans each hold and release only their own wake lock. A PID is killed only if it still belongs to `caffeinate`, since the OS may have reused a stale one.
-
-```bash
-PID_FILE="{PLAN_DIR}/.caffeinate.pid"
-if command -v caffeinate >/dev/null 2>&1; then
-  if [ -f "$PID_FILE" ]; then
-    P=$(cat "$PID_FILE"); ps -p "$P" -o comm= 2>/dev/null | grep -q caffeinate && kill "$P" 2>/dev/null
-  fi
-  nohup caffeinate -dims -t 43200 >/dev/null 2>&1 &
-  echo $! > "$PID_FILE"
-fi
-```
-
-Release it (see Step 7 → "Release wake lock") when the run ends — on success **or** on a hard-failure stop.
+2. **Read ALL plan files** — task_plan.md, findings.md, progress.md, spec.md and lessons.md (if they exist). Log brief summary. Pass any lesson from lessons.md whose **Next time** applies to the coming slices to the build agent, the same way as plan memory citations. Lessons from other plans come from Step 0b.3. Lessons are context, not authority: spec.md, the repo's CLAUDE.md and current code win when they conflict.
+3. **Check the spec.** If spec.md is `status: draft`, stop with: "The spec is in draft. Run `/spec-workflow:spec {slug}` and choose Continue to approve it, then `/spec-workflow:decompose --plan {slug}`."
 
 ### 0b. Extract repo and configuration
 
@@ -144,18 +119,18 @@ Release it (see Step 7 → "Release wake lock") when the run ends — on success
 
    A repo can match several rows (a monorepo, or a Makefile that wraps npm); prefer the top-level task runner when it has a `test` target. Log what was detected and why. Only when no row matches and nothing is documented is verification unable to run (a hard failure).
 3. **Figma URL**: If `--figma` not provided, search findings.md for `figma.com/design/` or `figma.com/make/` URLs.
-4. **Simplify skill**: Check that the built-in `simplify` skill is in this session's skills (Step 4 uses it). If it is missing, release the wake lock and stop now with: "Claude Code is too old for `/spec-workflow:implement-plan`: the built-in `simplify` skill is missing. Run `claude update` and restart."
+4. **Simplify skill**: Check that the built-in `simplify` skill is in this session's skills (Step 4 uses it). If it is missing, stop now with: "Claude Code is too old for `/spec-workflow:implement-plan`: the built-in `simplify` skill is missing. Run `claude update` and restart."
 
-### 0b.2. Choose workspace (current branch, new branch, or worktree)
+### 0b.1. Choose workspace (current branch, new branch, or worktree)
 
 Apart from disambiguating the plan in 0a, this is the **only** user question in the run. Ask it once, before any code changes.
 
-Run `git -C {repo} branch --show-current`, detect the default branch (`git -C {repo} symbolic-ref --short refs/remotes/origin/HEAD`, strip `origin/`), and check for uncommitted changes (`git -C {repo} status --porcelain`). Then use AskUserQuestion:
+Run `git -C {repo} branch --show-current`, detect the default branch (`git -C {repo} symbolic-ref --short refs/remotes/origin/HEAD`, strip `origin/`; if that fails, whichever of `main`, `master`, `develop` or `trunk` exists), and check for uncommitted changes (`git -C {repo} status --porcelain`). Then use AskUserQuestion:
 
 > Where should I implement **{Plan Name}**?
 
 - **"Current branch ({branch})"** — commit directly in `{repo}` on `{branch}`. If `{branch}` is the default branch, say so in the option description.
-- **"New branch ({plan-slug})"** — check out a new branch in the same checkout (no worktree). Mark "(Recommended)" when on the default branch and the working tree is clean. If the working tree is dirty, note in the description that uncommitted changes will carry over to the new branch.
+- **"New branch ({plan-slug})"** — check out a new branch in the same checkout (no worktree), starting from the current commit. When `{branch}` is not the default branch, say in the description that the new branch will include its commits. Mark "(Recommended)" when on the default branch and the working tree is clean. If the working tree is dirty, note in the description that uncommitted changes will carry over to the new branch.
 - **"New worktree branch"** — create an isolated worktree. Mark "(Recommended)" when the working tree is dirty.
 - If task_plan.md has `workspace:` set, or progress.md logs a worktree for this plan from a prior session, and that path still exists, add **"Reuse worktree ({path})"** as the first option, marked "(Recommended)" (overrides the other recommendations).
 - **Parallel plans:** if another open plan (see Plan Resolution) has the same `repo:` and no `workspace:` of its own, it is using this checkout. Mark "New worktree branch" as "(Recommended)" instead of the branch options, and say why in its description: two plans sharing one checkout switch branches under each other. Reuse-worktree still wins when it applies.
@@ -171,14 +146,34 @@ If `{plan-slug}` already exists, `git -C {repo} checkout {plan-slug}` instead. `
 **Worktree setup:**
 ```bash
 git -C {repo} worktree add "{repo}/../{repo-basename}-{plan-slug}" -b {plan-slug}
+git -C "{repo}/../{repo-basename}-{plan-slug}" rev-parse --show-toplevel
 ```
-If the branch already exists, add the worktree without `-b`. Install dependencies in the worktree with the detected package manager, if it has an install step.
+The last line prints the workspace path. Always use that exact output, never a path containing `..`: the hook and the other skills compare it as text. If the branch already exists, add the worktree without `-b`. If git says the branch is already checked out in another worktree, use that existing path instead (this applies to the new-branch option too). Install dependencies in the worktree with the detected package manager, if it has an install step, in the form that leaves the lockfile alone (`npm ci`, `pnpm install --frozen-lockfile`, or `npm install --no-package-lock` when there is no lockfile). Revert any tracked file the install changed.
 
-When the workspace path differs from `repo:` (worktree), set `workspace: {path}` in task_plan.md frontmatter so hooks and later sessions opened in the worktree find this plan.
+When the workspace path differs from `repo:` (worktree), set `workspace:` to that path in task_plan.md frontmatter so hooks and later sessions opened in the worktree find this plan.
 
-From here on, **`{repo}` means the chosen workspace path** — pass it to build agents, reviewers, and verification commands. Log the choice (branch + path) in progress.md in Step 0e.
+From here on, **`{repo}` means the chosen workspace path** — pass it to build agents, `simplify`, reviewers, and verification commands. In a worktree it differs from the session's working directory, so use absolute paths and `git -C {repo}`; never edit the original checkout. Log the choice (branch + path) in progress.md in Step 0e.
 
-### 0b.1. Retrieve plan memory
+**Uncommitted changes:** if the chosen workspace already has some, log the `git status --porcelain` list in progress.md as **Pre-existing changes** and pass it to every build agent. They belong to the user: never stage, stash, revert or reformat them. If a slice must edit one of those files, stage only its own hunks and log a judgment call. Exception: files an earlier run of this plan logged as **Left by this run**, or that belong to the slice it was building when it stopped, are the plan's own work: finish and commit them. Every commit in this run stages named files only, never `git add -A` or `git commit -a`.
+
+### 0b.2. Keep the computer awake
+
+Run once, after the workspace is chosen (macOS; skip silently if `caffeinate` is missing). Prevents display, idle, disk, and system sleep for the whole run. `-w "$PPID"` ties it to this Claude Code process, so it ends with the session even if the run is interrupted; the 12h timeout is a second safety net. The PID file lives in the plan folder so parallel runs of different plans each hold and release only their own wake lock. A PID is killed only if it still belongs to `caffeinate`, since the OS may have reused a stale one.
+
+```bash
+PID_FILE="{PLAN_DIR}/.caffeinate.pid"
+if command -v caffeinate >/dev/null 2>&1; then
+  if [ -f "$PID_FILE" ]; then
+    P=$(cat "$PID_FILE"); ps -p "$P" -o comm= 2>/dev/null | grep -q caffeinate && kill "$P" 2>/dev/null
+  fi
+  nohup caffeinate -dims -t 43200 -w "$PPID" >/dev/null 2>&1 &
+  echo $! > "$PID_FILE"
+fi
+```
+
+Release it (see Step 7 → "Release wake lock") when the run ends — on success **or** on a hard-failure stop.
+
+### 0b.3. Retrieve plan memory
 
 After repo/tooling detection, query plan RAG if available (see Plan RAG Policy):
 
@@ -190,7 +185,7 @@ After repo/tooling detection, query plan RAG if available (see Plan RAG Policy):
 
 **Without plan memory** (`none`, not connected, or no `repo_memory`): read lessons from other plans directly. Glob `${PLANS_DIR}/*/lessons.md` and `${PLAN_ROOT}/completed-plans/*/lessons.md`, skip this plan's own, and keep files whose frontmatter `repo:` matches this plan's `repo:`, plus entries marked `**Scope:** any repo` from any file. Pick at most 5 lessons whose **Tags** or rule match this run's phases, cite each as `{file}:{line}`, and use them exactly like `repo_memory` results (build agent context and Step 6.5c dedup).
 
-### 0b.5. Define phase quality contract
+### 0b.4. Define phase quality contract
 
 Before the first phase, define the evaluator contract for this run:
 
@@ -198,12 +193,12 @@ Before the first phase, define the evaluator contract for this run:
 ## Phase Quality Contract
 - Acceptance criteria:
 - Required verification commands:
-- Evaluator rubric: correctness, test coverage, architecture/readability, security, scope control, maintainability
+- Evaluator rubric: the six axes in Step 3.6
 - Threshold: {quality_threshold}/12 and no rubric axis scored 0
 - Max quality iterations: {max_quality_iterations}
 - Keep condition: tests/checks pass and evaluator threshold is met
 - Rework condition: evaluator finds fixable gaps within scope
-- Stop condition: max quality iterations exceeded, unclear product judgment, or verification cannot run
+- Stop condition: max quality iterations exceeded, or verification cannot run
 ```
 
 Stage this in the phase journal. This is the implementation version of the generator-evaluator loop: build, verify, evaluate, revise, and repeat within the configured limits.
@@ -215,34 +210,34 @@ Stage this in the phase journal. This is the implementation version of the gener
 **CRITICAL: Do NOT stop between phases. Do NOT ask "want me to continue?" Do NOT output per-phase summaries. Run ALL incomplete phases back-to-back in a single response until every phase is complete or one fails.**
 
 1. Parse all phases from task_plan.md. Filter to status NOT `complete`.
-2. Execute each through Steps 1–7. Transition directly to the next phase — no intermediate output, no user confirmation, no pause.
-3. **MANDATORY after each phase**: Update task_plan.md (check off ALL completed tasks, set phase `**Status:** complete`, bump `current_phase` to N+1, update `updated:` date). Hard gate before next phase.
+2. Execute each through Steps 0d, 0e and 1–7. Transition directly to the next phase — no intermediate output, no user confirmation, no pause.
+3. **MANDATORY after each phase**: Update the plan files as described in Step 7. Hard gate before next phase.
 4. **Before each new phase**: Re-read task_plan.md, progress.md and lessons.md for current state, so lessons from earlier phases reach this phase's build agents.
-5. If a phase fails (ralph-loop exhausted), run Step 6.5 for that phase, release the wake lock, then stop and report.
-6. When ALL phases complete, set frontmatter `status: completed`. Output a single consolidated summary covering all phases executed.
+5. If a phase fails (a hard failure, see Best-Judgment Rule), run Step 6.5 for that phase, release the wake lock, then stop and report.
+6. When ALL phases complete, output a single consolidated summary covering all phases executed.
 
 **Single-phase mode** (`--phase N`): Execute only that phase.
 
 ### Best-Judgment Rule (both modes)
 
-After the workspace question in Step 0b.2, **never call AskUserQuestion or pause for the user**. The spec was approved and open questions were locked in by `/spec-workflow:spec`; anything left is an implementation call. Whenever a step would otherwise need user input (unclear requirement, many slices, product-judgment gap, visual discrepancy):
+After the workspace question in Step 0b.1, **never call AskUserQuestion or pause for the user**. The spec was approved and open questions were locked in by `/spec-workflow:spec`; anything left is an implementation call. Whenever a step would otherwise need user input (unclear requirement, many slices, product-judgment gap, visual discrepancy):
 
 1. Pick the option most consistent with spec.md (success criteria, boundaries, key decisions) and existing repo patterns. When options are equal, choose the smaller, more reversible one.
 2. Log it in progress.md under `### Judgment Calls`: question, choice, rationale.
 3. Continue.
 
-Stop only on hard failures: ralph-loop exhausted, `--max-quality-iterations` exceeded, verification commands cannot run, or the only viable path violates a spec.md **Never Do** boundary (run Step 6.5 for the current phase, then release the wake lock, before reporting). Report all judgment calls in the final summary so the user can review them.
+Stop only on hard failures: recovery attempts used up (Step 3.5), `--max-quality-iterations` exceeded, verification commands cannot run, or the only viable path violates a spec.md **Never Do** boundary (run Step 6.5 for the current phase, then release the wake lock, before reporting). Report all judgment calls in the final summary so the user can review them.
 
 ### 0d. Validate and activate the target phase
 
 1. Extract target phase section from task_plan.md.
 2. If already `complete` (single-phase mode) → re-implement it and log a judgment call.
 3. If prior phases incomplete (single-phase mode) → log a dependency warning in progress.md and proceed.
-4. Update frontmatter: `current_phase: {N}`, phase status to `in_progress`. If the plan's `status` is `paused` (it was named with `--plan`), set it to `active` and log that.
+4. Update frontmatter: `current_phase: {N}`, phase status to `in_progress`. If the plan's `status` is `paused` or `completed` (it was named with `--plan`), set it to `active` and log that. If it was `completed`, rename an existing `artifacts.md` to `artifacts-{today}.md`: it describes the earlier delivery, and `/spec-workflow:audit-plans` must verify the new work.
 
 ### 0e. Log session start
 
-Append to progress.md:
+Append to progress.md (the session heading once per run, the phase block for every phase):
 ```markdown
 
 ## Implementation Session: {today}
@@ -256,13 +251,15 @@ Append to progress.md:
 - **Start commit:** {`git -C {repo} rev-parse HEAD` at phase start; Step 5 reviews the diff from here}
 ```
 
+If this phase was already `in_progress` when this run began (a run stopped partway), reuse the Start commit progress.md has for it, so Step 5 also reviews the slices built before the stop. Otherwise record a new one. Ignore every phase record above the last `## Re-decomposed` heading: phase numbers restart there.
+
 ---
 
 ## Step 1: SPEC — Understand Requirements
 
 **Goal**: Complete understanding before writing code.
 
-1. List every checkbox from the target phase section.
+1. List every unchecked checkbox from the target phase section (every checkbox when re-implementing a complete phase). When resuming a phase that was already `in_progress`, also list every unresolved quality gap, unfixed review finding and unfinished slice progress.md records for it since its Start commit. If that phase was being re-implemented, list every checkbox no finished slice in that record covers.
 2. Refer to findings.md context for requirements, decisions, architecture notes.
 3. If spec.md exists, use its success criteria as acceptance criteria and boundaries to constrain scope.
 4. Check prior phase outputs if applicable.
@@ -294,24 +291,28 @@ For each slice, launch an Agent with `subagent_type: "spec-workflow:build-agent"
 - Relevant patterns from findings.md (existing components, conventions, test patterns)
 - Project-specific code quality rules if applicable (React composition, frontend patterns, etc.)
 - Lessons from `{PLAN_DIR}/lessons.md` and plan memory whose **Next time** applies to this slice (one line each, compact citations), passed as context, not authority
+- **Pre-existing changes** (Step 0b.1), if any: the user's files, not to be touched. Never list this plan's own **Left by this run** files here
+- When resuming a stopped slice: its **Left by this run** files, to finish and commit, and every failed attempt from progress.md, not to be repeated
 
 ### 3.5: Process Build Journal
 
 After the build agent returns:
 
-1. **Parse the structured journal** from the agent's response (between `<!-- BUILD_JOURNAL_START -->` and `<!-- BUILD_JOURNAL_END -->` markers).
-2. **Update task_plan.md**: Check off completed tasks (`- [x]`), update `updated:` date.
+1. **Parse the structured journal** from the agent's response (between `<!-- BUILD_JOURNAL_START -->` and `<!-- BUILD_JOURNAL_END -->` markers). If the markers are missing, or any result is FAIL while the status says `complete`, inspect `git -C {repo} status` and `git -C {repo} log`, run verification yourself, and treat a failure as `failed_after_3_strikes`.
+2. **Update task_plan.md**: Once verification passes, check off completed tasks (`- [x]`), update `updated:` date.
 3. **Append to progress.md**: Build journal contents — files, tests, commits, reuse decisions, and Gotchas (unless "none").
-4. **Update findings.md**: If the agent reported new discoveries.
+4. **Update findings.md**: Add any Gotchas that affect later slices.
 
 **If agent returned `failed_after_3_strikes`:**
 
-Invoke ralph-loop with full context:
-```
-Skill("ralph-loop:ralph-loop", args="'Fix verification failures in {repo path}. Error: {failure context from journal}. Files: {files list}. Previous attempts: {3 attempt summaries from journal}. Run {test command} to verify. <promise>ALL TESTS PASS</promise> when green.' --max-iterations {max_iterations} --completion-promise 'ALL TESTS PASS'")
-```
+Recover yourself, in this turn, for up to `--max-iterations` attempts, counted from 0 in each run:
 
-After ralph-loop: verify fix is sound (not a hack), log in progress.md, continue.
+1. Read the current error, the journal's Failure Context and every earlier attempt.
+2. Form a root-cause hypothesis that no earlier attempt tried.
+3. Apply one targeted fix and run the failing verification command.
+4. Append the attempt to progress.md: hypothesis, change, result.
+
+Green → run the full verification, check the fix is sound (not a hack, no weakened test), commit it and continue. Attempts used up → log this run's uncommitted files in progress.md as **Left by this run**, then hard failure (see Best-Judgment Rule).
 
 **Checkpoint commit** (if build agent didn't already commit): `git add` specific files, commit referencing phase + slice.
 
@@ -331,7 +332,7 @@ After each slice journal is processed, evaluate the changed slice against the Ph
 2. If the score is at least `--quality-threshold` and no axis is 0, continue.
 3. If the gaps are concrete and in scope, create a small rework slice and loop back to Step 3 for those fixes only.
 4. If the gaps require product judgment, unclear scope, or risky tradeoffs, apply the Best-Judgment Rule.
-5. If `--max-quality-iterations` is exceeded, stop as a hard failure (see Best-Judgment Rule) and report the unresolved gaps with the verification state.
+5. Keep one counter per phase, starting at 0 in each run, logged in progress.md: every rework loop-back to Step 3 (from here, Step 6b or Step 7) uses one of `--max-quality-iterations`. When it is exceeded, stop as a hard failure (see Best-Judgment Rule) and report the unresolved gaps with the verification state. A visual discrepancy left at that point is reported in the final summary, not a hard failure.
 
 Keep the loop journal compact: score, top gaps, action taken, verification command, result. Do not expand scope just to improve the score.
 
@@ -339,7 +340,7 @@ Keep the loop journal compact: score, top gaps, action taken, verification comma
 
 ## Step 4: SIMPLIFY — Clean Up (before review, so reviewers see final code)
 
-1. Invoke `Skill("simplify")` on this phase's changes (the files from the build journals). It removes dead code and duplication and simplifies logic without changing behaviour. Step 0b checked that it exists; never do the pass by hand instead.
+1. Invoke `Skill("simplify", args="Only the changes in git -C {repo} diff {Start commit}..HEAD. Edit only these files under {repo}: {files from the build journals}. Ignore every other change.")`. It removes dead code and duplication and simplifies logic without changing behaviour. Step 0b checked that it exists; never do the pass by hand instead. Without the scope it would pick up unrelated uncommitted work.
 2. Verification run.
 3. Commit: "Phase {N}: cleanup and simplification" (skip if nothing changed).
 
@@ -390,13 +391,13 @@ If findings.md has no Figma values, attempt a single `get_design_context` call. 
 
 ## Step 6.5: LEARN — Record Lessons
 
-Runs after every phase, in both modes, without output or user questions. It turns what went wrong or surprised you in this phase into short lessons that `repo_memory` and `similar_plans` can return to later plans. It also runs once for the current phase before any hard-failure stop; on a failed phase, the `failed_after_3_strikes` journal and the ralph-loop failure are the main signals. It never blocks the run: if writing fails, log `Lessons: failed ({reason})` in progress.md and continue.
+Runs after every phase, in both modes, without output or user questions. It turns what went wrong or surprised you in this phase into short lessons that `repo_memory` and `similar_plans` can return to later plans. It also runs once for the current phase before any hard-failure stop; on a failed phase, the `failed_after_3_strikes` journal and the recovery attempts are the main signals. It never blocks the run: if writing fails, log `Lessons: failed ({reason})` in progress.md and continue.
 
 ### 6.5a. Collect signals
 
 Scan only this phase's records in progress.md and the build journals. If this phase already has a `Lessons:` line (for example after a Step 7 loop-back), consider only signals added since then:
 
-- build journals with `failed_after_3_strikes`, and what ralph-loop changed to fix them
+- build journals with `failed_after_3_strikes`, and what the recovery attempts changed to fix them
 - **Gotchas** sections in build journals
 - Slice Quality Loop rework slices and the gaps that caused them
 - review findings from Step 5 that you fixed (not the ones you filtered as nitpicks)
@@ -419,7 +420,7 @@ Drop anything that only restates what the code now does.
 
 ### 6.5c. Deduplicate
 
-Compare each candidate with entries already in `{PLAN_DIR}/lessons.md` and with the `repo_memory` and `similar_plans` results from Step 0b.1 (retrieved once per session).
+Compare each candidate with entries already in `{PLAN_DIR}/lessons.md` and with the `repo_memory` and `similar_plans` results from Step 0b.3 (retrieved once per session).
 
 - Same lesson already in this plan's lessons.md → add the new evidence to its **Trigger** line instead of a new entry. If that lesson was passed to the build agent for this phase, also add `**Recurred:** L{n}`.
 - A retrieved lesson from another plan predicted this problem and it happened anyway → still write the entry and add `**Recurred:** {filePath}:{sourceLineStart}-{sourceLineEnd}`. Recurring lessons are the strongest signal that the build agent or a skill needs changing.
@@ -470,7 +471,7 @@ If plan RAG is available (see Plan RAG Policy) and the server provides `refresh_
 
 ### Cleanup
 ```bash
-rm -f "{repo}"/impl-plan-screenshot-*.png
+find "{repo}" -maxdepth 1 -name 'impl-plan-screenshot-*.png' -delete
 ```
 
 ### Release wake lock
@@ -485,26 +486,13 @@ if [ -f "$PID_FILE" ]; then
 fi
 ```
 
-### Optional metric autoresearch mode
-
-Use this only when the phase has a measurable optimization target such as runtime, bundle size, memory, query count, visual diff score, flaky-test rate, or lint/error count.
-
-1. Record a baseline metric and the exact command used to measure it.
-2. Propose one bounded experiment at a time.
-3. Implement the experiment on the current branch and commit it.
-4. Run the metric command with output redirected to a log when noisy.
-5. Keep the experiment only if it improves the metric without violating tests, scope, security, or maintainability; otherwise revert the experiment commit and log `discard` or `crash`.
-6. Stop when the target is met, iteration budget is reached, or improvements become too small to justify added complexity.
-
-Log metric loops as a compact table in the phase journal: commit, metric, status (`keep`, `discard`, `crash`), and description.
-
 ### Quality gates
 
-Verify all prior gates passed (tests, lint, typecheck, simplify, review, visual, Slice Quality Loop) and that Step 6.5 logged its `Lessons:` line for this phase. If that line is missing, run Step 6.5 once now; this never fails the gate or counts against an iteration limit. If any other gate failed, loop back to the relevant step within the configured iteration limit.
+Verify all prior gates passed (tests, lint, typecheck, simplify, review, visual, Slice Quality Loop) and that Step 6.5 logged its `Lessons:` line for this phase. If that line is missing, run Step 6.5 once now; this never fails the gate or counts against an iteration limit. If any other gate failed, loop back to the relevant step, using the Step 3.6 counter.
 
 ### Update plan files (MANDATORY hard gate)
 
-1. **task_plan.md**: Check off ALL tasks. Set phase `**Status:** complete`. Update `current_phase` to N+1. Update `updated:` date. If last phase → set `status: completed`.
+1. **task_plan.md**: Check off ALL tasks. Set phase `**Status:** complete`. Set `current_phase` to the lowest phase that is not complete. Update `updated:` date. Only when **every** phase is complete, set `status: completed` and leave `current_phase` unchanged. `completed` means built; `/spec-workflow:audit-plans` checks the merge later.
 2. **progress.md**: Session summary — slices, files, tests, commits, review findings.
 3. **findings.md**: Append new discoveries. Update `updated:` date.
 
@@ -512,7 +500,7 @@ Verify all prior gates passed (tests, lint, typecheck, simplify, review, visual,
 
 **Single-phase mode**: Log phase name, slices completed, files, tests, commits, review issues.
 
-**All-phases mode**: Do NOT output anything between phases. Accumulate all results. Output a single consolidated summary ONLY after ALL phases are complete. Never ask "want me to continue?" — just continue.
+**All-phases mode**: One consolidated summary after all phases are complete, nothing between phases (see Step 0c).
 
 Both modes: end the summary with a **Judgment Calls** list (from progress.md) so the user can review decisions made without asking, then a **Lessons** list: one line per lesson written this run (`L{n}: {rule}`), marking any with **Recurred**. Write "Lessons: none" when there were none. A hard-failure stop report ends with both lists too.
 
@@ -520,12 +508,12 @@ When every phase is complete, close with the next steps:
 
 ```
 Next steps:
-  1. /spec-workflow:run-qa                  — optional whole-branch simplify + review pass
+  1. /spec-workflow:run-qa                  — optional whole-branch simplify + review pass (run it from {workspace path})
   2. Push {branch} and open a pull request
   3. /spec-workflow:audit-plans             — after the PR merges, records it and archives the plan
 ```
 
-After a hard-failure stop, close instead with: "Fix the blocker, then run `/spec-workflow:implement-plan --plan {slug}` to continue from Phase {N}, or `/spec-workflow:plan-status {slug} --pause` to set the plan aside."
+After a hard-failure stop, close instead with: "Fix the blocker, then run `/spec-workflow:implement-plan --plan {slug}{ --phase {N}, if this run used --phase}` to continue from Phase {N}, or `/spec-workflow:plan-status {slug} --pause` to set the plan aside."
 
 ---
 
@@ -533,7 +521,7 @@ After a hard-failure stop, close instead with: "Fix the blocker, then run `/spec
 
 **Do parallelize** (one message, several tool calls):
 - The three Step 5 reviewers.
-- Step 0 reads: all plan files, the build files in 0b, and the plan memory calls in 0b.1.
+- Step 0 reads: all plan files, the build files in 0b, and the plan memory calls in 0b.3.
 - Verification commands that don't share state (lint and typecheck alongside each other; tests only if the suite is safe to run concurrently with them).
 
 **Do NOT parallelize**:

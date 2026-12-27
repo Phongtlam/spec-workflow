@@ -27,17 +27,17 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 ## Steps
 
 1. **Pick the plan to show.** Several plans can be open at once, so there is no single active plan.
-   - If `$ARGUMENTS` names a plan, match it against folder slugs in `${PLANS_DIR}` (case-insensitive, partial match OK). One match → step 3. Several → AskUserQuestion to pick.
+   - If `$ARGUMENTS` names a plan, match it against folder slugs in `${PLANS_DIR}` (case-insensitive; an exact match wins, else partial match OK). One match → step 3. Several → AskUserQuestion to pick. If the match has no `task_plan.md`, show it as spec only: its spec status and the next command (`/spec-workflow:spec {slug}` for a draft, `/spec-workflow:decompose --plan {slug}` when approved), then stop.
    - Otherwise get the current repo (`git rev-parse --show-toplevel`, else the working directory) and find plans whose `task_plan.md` frontmatter has `repo:` or `workspace:` equal to it and `status` other than `completed` or `paused`. One match → step 3. Several → AskUserQuestion to pick one, listing name, author, status and updated date.
    - No match → step 2.
 
 2. **List all plans.** Glob `${PLANS_DIR}/*/task_plan.md`. For each, read the first 15 lines to extract plan name, author, status, repo and updated date. Show the author next to each plan name (`unknown` when the field is missing or empty). Sort by updated date (newest first).
 
-   Also glob `${PLANS_DIR}/*/spec.md` for folders without a `task_plan.md` and list them as `spec only — run /spec-workflow:decompose`.
+   Also glob `${PLANS_DIR}/*/spec.md` for folders without a `task_plan.md` and list them as `spec only`, with the next command from step 1.
 
    If there are no plans at all, say "No plans found. Use /spec-workflow:spec to create one." and stop.
 
-   If there are multiple plans, use AskUserQuestion to let the user pick one to view in detail.
+   If there are multiple plans, use AskUserQuestion to let the user pick one to view in detail. It takes 2-4 options, so offer the most recent ones; the user can type any other name from the list.
 
 3. **Show plan status.** Read the plan's task_plan.md fully. Count total phases (`### Phase` headings), completed phases (`**Status:** complete`), and in-progress phases (`**Status:** in_progress`). Also count error table rows.
 
@@ -48,7 +48,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
    Author: {author, or "unknown"}
    Repo: {repo path}{  (worktree: {workspace}) if set}
    Status: {status from frontmatter}
-   Progress: Phase {current} of {total}
+   Progress: Phase {current} of {total}   (or "All {total} phases complete")
 
      [x] Phase 1: {name}
      [x] Phase 2: {name}
@@ -76,7 +76,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 With `--pause` in `$ARGUMENTS`, pick the plan as in step 1 (a plan name is matched against every plan, paused ones included), show its status (step 3), then:
 
 1. If its `status` is `completed` or already `paused`, say so and stop.
-2. Ask with AskUserQuestion: "Pause **{plan name}** ({author})? The plan hooks stop loading it and skills no longer pick it by repo. `/spec-workflow:resume-plan {slug}` or `/spec-workflow:implement-plan --plan {slug}` makes it active again." Options: "Pause it", "Cancel".
+2. Ask with AskUserQuestion: "Pause **{plan name}** ({author})? The plan hook stops loading it and skills no longer pick it by repo. `/spec-workflow:resume-plan {slug}` or `/spec-workflow:implement-plan --plan {slug}` makes it active again." Options: "Pause it", "Cancel".
 3. On "Pause it", set `status: paused` and `updated: {today}` in task_plan.md frontmatter, and append to progress.md: `- {today}: plan paused via /spec-workflow:plan-status`. Change nothing else, and never touch another plan.
 
 ## Guidelines

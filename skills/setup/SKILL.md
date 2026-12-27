@@ -20,8 +20,10 @@ Every plan lives under one root folder, `SPEC_WORKFLOW_ROOT`. Plans go in `$SPEC
 
 1. Find the current value, in order:
    - a path passed in `$ARGUMENTS`
-   - `echo "$SPEC_WORKFLOW_ROOT"` (already set for this session)
-   - the `env.SPEC_WORKFLOW_ROOT` key in `SETTINGS` (set, but Claude Code was not restarted since)
+   - the `env.SPEC_WORKFLOW_ROOT` key in `SETTINGS` (the saved value; it wins when this session still has an older one)
+   - `echo "$SPEC_WORKFLOW_ROOT"` (set some other way)
+
+   If the path came from `$ARGUMENTS` and differs from the saved root, first ask: "Switch the plan root from {old} to {new}? Plans in {old} are not moved, and the skills stop seeing them."
 2. **Already set and the directory exists** → report it and keep it. Do not ask.
 3. **Not set** → ask with AskUserQuestion: "Where should spec-workflow keep your plans?" Options:
    - `~/spec-workflow` (Recommended) — a plain folder
@@ -40,13 +42,15 @@ Use `settings.json`, never a shell profile: the desktop app and IDE extensions d
 
 ## Step 3: Required Plugins
 
-`decompose` uses planning-with-files; `implement-plan` uses ralph-loop for recovery. Check what is installed:
+`decompose` uses planning-with-files; `run-qa` uses ralph-loop for its loop. Check what is installed:
 
 ```bash
 claude plugin list 2>/dev/null
 ```
 
 If that command fails, read `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json` instead.
+
+A plugin counts as present only when it is enabled. If it is disabled, offer `claude plugin enable <plugin>@<marketplace>`. If it failed to load, show its error.
 
 For each missing plugin, ask once (one AskUserQuestion listing all missing plugins) whether to install them now. On yes, check `claude plugin marketplace list` and add each marketplace that is not listed, then install:
 
@@ -59,13 +63,13 @@ Always add the marketplace first when it is missing: a fresh Claude config may n
 
 On no, print the commands so the user can run them later. Report failures with their output; do not retry blindly.
 
-## Step 3b: Review Skill for run-qa
+When another spec-workflow skill invoked setup only to resolve a missing root, skip Steps 3b, 3c and 3d.
 
-Skip this step when another spec-workflow skill invoked setup only to resolve a missing root.
+## Step 3b: Review Skill for run-qa
 
 `/spec-workflow:run-qa` runs `/simplify` and then a review skill set by `SPEC_WORKFLOW_REVIEW_SKILL` (comma-separated for several, run in order). When unset it uses `pr-review-toolkit:review-pr`.
 
-1. Read the current value from `echo "$SPEC_WORKFLOW_REVIEW_SKILL"`, then from `env.SPEC_WORKFLOW_REVIEW_SKILL` in `SETTINGS`.
+1. Read the current value from `env.SPEC_WORKFLOW_REVIEW_SKILL` in `SETTINGS`, then from `echo "$SPEC_WORKFLOW_REVIEW_SKILL"`.
 2. Ask with AskUserQuestion: "Which review skill should /spec-workflow:run-qa use?" Options:
    - the current value, if set (label it "Keep {value}")
    - `pr-review-toolkit:review-pr` (Recommended, the default)
@@ -80,11 +84,9 @@ Skip this step when another spec-workflow skill invoked setup only to resolve a 
 5. Check that the built-in `simplify` skill is in the available skills. If it is missing, say Claude Code is too old for `/spec-workflow:implement-plan` and `/spec-workflow:run-qa`, which both use it, and suggest updating it (`claude update`).
 6. If the choice is exactly the default, remove `SPEC_WORKFLOW_REVIEW_SKILL` from `SETTINGS` `env` if present (unset means default). Otherwise write `"SPEC_WORKFLOW_REVIEW_SKILL": "<value>"` into `env`, preserving every other key, same as Step 2.
 
-Newly installed plugins load after a restart, which the Step 6 summary already asks for.
+Newly installed plugins need a reload, which the Step 6 summary already asks for.
 
 ## Step 3c: Automatic Updates
-
-Skip this step when another spec-workflow skill invoked setup only to resolve a missing root.
 
 Claude Code auto-updates plugins from Anthropic's official marketplaces, but not from third-party ones like `phongtlam`, which this plugin comes from. Without auto-update, users stay on their installed version until they run `claude plugin marketplace update phongtlam` and `claude plugin update spec-workflow@phongtlam`.
 
@@ -108,11 +110,9 @@ Updates apply after a restart (or `/reload-plugins`).
 
 ## Step 3d: Plan Memory (RAG) Server
 
-Skip this step when another spec-workflow skill invoked setup only to resolve a missing root.
-
 `spec`, `decompose` and `implement-plan` pull lessons from past plans through an MCP server set by `SPEC_WORKFLOW_RAG`. When unset it uses `obsidian-plan-rag`. Any MCP server works if it provides the plan memory API in the README: a required `similar_plans` tool, plus optional `repo_memory`, `search_knowledge`, `get_plan_context`, `refresh_index` and `index_status`. The value `none` turns plan memory off.
 
-1. Read the current value from `echo "$SPEC_WORKFLOW_RAG"`, then from `env.SPEC_WORKFLOW_RAG` in `SETTINGS`.
+1. Read the current value from `env.SPEC_WORKFLOW_RAG` in `SETTINGS`, then from `echo "$SPEC_WORKFLOW_RAG"`.
 2. Look at this session's tools for MCP servers that provide `similar_plans` (tools named `mcp__…<server>__similar_plans`). Note each server name and which optional tools it has.
 3. Ask with AskUserQuestion: "Which MCP server should spec-workflow use for plan memory?" Options:
    - the current value, if set (label it "Keep {value}")
@@ -160,10 +160,13 @@ Simplify:    built-in /simplify {✓ | missing — run claude update}
 Plan memory: {server | off}  ({default | saved to SETTINGS}) {✓ connected | not connected}
 Optional:    Atlassian {✓|–}, Figma {✓|–}, Playwright {✓|–}, gh {✓|–}
 
-Next: restart Claude Code so hooks see SPEC_WORKFLOW_ROOT, then run
-/spec-workflow:spec <plan-name> from inside the repo you want to work on.
+Next: {reload line, see below}
+Run /spec-workflow:spec <plan-name> from inside the repo you want to work on.
 ```
 
-Keep the restart line if setup saved a new setting or installed any plugin. Skip it only when nothing changed.
+Reload line, only when needed:
+
+- Setup installed or enabled a plugin → "run `/reload-plugins` or restart Claude Code".
+- Setup saved a setting and `echo "$SPEC_WORKFLOW_ROOT"` (run it again now) still does not print the new value → "restart Claude Code so the skills and the plan hook see your settings". This one replaces the line above.
 
 When another spec-workflow skill invoked this one, end with the root path on its own line (`SPEC_WORKFLOW_ROOT={path}`) so the caller can continue with it in this session.

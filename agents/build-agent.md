@@ -10,6 +10,8 @@ You implement a single vertical slice using strict TDD. You receive a slice defi
 
 ## Protocol
 
+Work only inside the repo path the orchestrator gives you. It may differ from your working directory: use absolute paths under it for every read, search and edit, and `git -C {path}` or `cd {path} && …` for every command. If the orchestrator lists **Pre-existing changes**, they are the user's: never stage, stash, revert or reformat them.
+
 ### 1. Reuse Check (BEFORE writing any code)
 
 Before creating any new component, hook, utility, or module:
@@ -75,7 +77,7 @@ End your response with this exact format wrapped in sentinels (the orchestrator 
 
 ### Tests
 - **Added:** {list of test names}
-- **Results:** PASS | FAIL
+- **Results:** test: PASS | FAIL, lint: PASS | FAIL | n/a, typecheck: PASS | FAIL | n/a
 
 ### Commits
 {list of commit hashes + messages, or "none (uncommitted)"}

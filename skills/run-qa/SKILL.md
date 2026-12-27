@@ -31,10 +31,16 @@ Do not silently substitute a different review skill.
 
 Parse `--max-iterations N` from `$ARGUMENTS` (default `3`).
 
-Build the pass list: `/simplify`, then each review skill in order (as `/<skill>`). Invoke ralph-loop with a completion promise, so it stops as soon as an iteration finds nothing left to fix. Quote the prompt so its commas and slashes stay one argument:
+**Resolve the scope.** Find the default branch (`git symbolic-ref --short refs/remotes/origin/HEAD`, or whichever of `origin/main`, `origin/master`, `main` or `master` exists) and get `{BASE}` = `git merge-base {default branch} HEAD`. The scope is everything since `{BASE}`, committed or not, plus untracked files. If `git diff --quiet {BASE}` finds no difference and `git status --porcelain` is empty, stop with: "Nothing to review: this branch has no changes since {default branch}." If HEAD is on the default branch itself and the working tree is clean, ask which commit to compare against instead of stopping (suggest the plan's first **Start commit** in progress.md). If no default branch is found, ask the user which commit or branch to compare against.
+
+**Check for another loop.** Ralph keeps one state file per folder. If `.claude/ralph-loop.local.md` exists, do not overwrite it. Stop and say that another Ralph loop is running in this folder or was left behind: run `run-qa` from the other plan's worktree, or cancel the old loop with `/ralph-loop:cancel-ralph` first.
+
+**Check ralph-loop is loaded.** If `ralph-loop:ralph-loop` is not in this session's skills, stop with: "`/spec-workflow:run-qa` needs the ralph-loop plugin. Run `/spec-workflow:setup` to install it."
+
+Build the pass list: `/simplify`, then each review skill in order (as `/<skill>`). Invoke ralph-loop with a completion promise, so it stops as soon as an iteration finds nothing left to fix. Quote the prompt so its commas and slashes stay one argument. Keep the wording below and add no apostrophes: the text is single-quoted in a shell command:
 
 ```
-Skill("ralph-loop:ralph-loop", args="'Run /simplify, then /{review skill 1}, then /{review skill 2}. Fix every issue found in each pass and commit nothing you have not verified. If this whole iteration changed no code because no pass found an issue worth fixing, output <promise>QA CLEAN</promise>.' --max-iterations {N} --completion-promise 'QA CLEAN'")
+Skill("ralph-loop:ralph-loop", args="'Scope for every pass: all changes since {BASE} (git diff {BASE}), committed and uncommitted, plus untracked files except .claude/ralph-loop.local.md. Pass this scope to each skill. Run /simplify, then /{review skill 1}, then /{review skill 2}. Fix every issue found in each pass and commit nothing you have not verified. End every iteration with one message that lists, per pass, issues found, fixed, and left unfixed with the reason. If this whole iteration changed no code because no pass found an issue worth fixing, make <promise>QA CLEAN</promise> the last line of that same message.' --max-iterations {N} --completion-promise 'QA CLEAN'")
 ```
 
 With one review skill, drop the `then /{review skill 2}` part.
@@ -43,7 +49,7 @@ Each iteration runs the full pipeline. The loop ends at the first clean iteratio
 
 ## Step 3: Report
 
-After the loop, summarize per pass: issues found, issues fixed, anything left unfixed with the reason. Name the review skills that ran, how many iterations ran, and whether the loop ended clean or hit `--max-iterations`.
+There may be no turn after the loop: it ends when an iteration's final message contains the promise, or when `--max-iterations` is reached. So the closing message of each iteration is the report. Include the iteration number, the review skills that ran, the results per pass, and whether that iteration was clean. Never send the promise as a separate message.
 
 ## Critical Rule
 

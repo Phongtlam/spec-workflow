@@ -16,9 +16,26 @@ A Claude Code plugin for spec-driven development. It researches and writes a spe
 | `implement-plan` | Runs every phase unattended: a Sonnet build agent does RED-GREEN-REFACTOR per slice, `/simplify` cleans up, then three parallel reviewers (correctness, architecture, security) check the result. Finds test and lint commands for JavaScript, Python, Go and Rust repos, Makefile-style task runners, or whatever the repo's CLAUDE.md documents. After each phase it records up to 3 lessons in `lessons.md` for future plans. Optional Figma visual comparison. |
 | `resume-plan` | Lists plans in the root folder and reloads one into the session. |
 | `plan-status` | "Where am I?" view of the plan for the current repo, or any plan by name. `--pause` sets a plan aside (asks first); `resume-plan` or `implement-plan --plan` brings it back. |
-| `audit-plans` | Checks open plans against GitHub, marks the ones whose PRs merged to the repo's default branch as completed (with your confirmation), writes delivery notes, offers to remove merged worktrees, and archives the plans. Lists stale spec-only plans without touching them. |
-| `run-qa` | Optional final pass before a PR: `/simplify`, then your chosen review skill(s), fixing issues each round. Stops at the first clean round, after at most 3 by default. |
+| `audit-plans` | Checks open and finished plans against GitHub, confirms with you which ones merged to the repo's default branch, writes delivery notes, offers to remove merged worktrees, and archives the plans. Plans that are built but not merged stay put. Lists stale spec-only plans without touching them. |
+| `run-qa` | Optional final pass before a PR, over everything the branch changed since the default branch: `/simplify`, then your chosen review skill(s), fixing issues each round. Stops at the first clean round, after at most 3 by default. |
 | `setup` | One-time setup: picks your root folder, review skill and plan memory server, saves them to settings, installs the required plugins, offers to turn on automatic updates, and reports optional MCP servers. |
+
+### Options
+
+| Skill | Option | Default |
+|---|---|---|
+| `spec` | `--jira <ticket>`, `--figma <url>`, `--confluence <url>`: context to research | asks |
+| `spec` | `--repos <path1,path2>`: related repos to research too | none |
+| `decompose`, `implement-plan` | `--plan <name>`: which plan to use | matched by repo |
+| `implement-plan` | `--phase <N>`: run one phase only | every unfinished phase |
+| `implement-plan` | `--figma <url>`: design for the visual comparison | found in `findings.md` |
+| `implement-plan` | `--max-iterations <N>`: recovery attempts when a build agent fails | 10 |
+| `implement-plan` | `--max-quality-iterations <N>`: rework rounds per phase | 2 |
+| `implement-plan` | `--quality-threshold <N>`: score out of 12 a slice needs | 10 |
+| `run-qa` | `--review <skill>[,<skill>...]`, `--max-iterations <N>` | your setting, 3 |
+| `plan-status` | `[plan-name]`, `--pause` | matched by repo |
+| `resume-plan` | `[plan-name]` | asks |
+| `setup` | `[root-folder-path]` | asks |
 
 ## Install
 
@@ -33,11 +50,11 @@ Then run:
 /spec-workflow:setup
 ```
 
-Setup handles everything below for you and asks before changing anything. Restart Claude Code when it finishes. The rest of this section explains what it does, in case you'd rather do it by hand.
+Setup handles everything below for you and asks before changing anything. It ends by telling you whether to reload plugins or restart Claude Code. The rest of this section explains what it does, in case you'd rather do it by hand.
 
 ### Required plugins
 
-`decompose` and `implement-plan` call skills from two other plugins:
+`decompose` calls planning-with-files, and `run-qa` calls ralph-loop:
 
 ```
 /plugin marketplace add OthmanAdi/planning-with-files
@@ -60,22 +77,15 @@ Set it in the `env` block of `~/.claude/settings.json`:
 }
 ```
 
-The skills won't run without it. If it's unset when you run one, it starts `/spec-workflow:setup` first. Restart Claude Code afterwards so the plan-context hooks see it.
+The skills won't run without it. If it's unset when you run one, it starts `/spec-workflow:setup` first. If you edit the file by hand, restart Claude Code so the skills and the plan-context hook see it.
+
+To move to another folder later, run `/spec-workflow:setup /new/path`. Existing plans are not moved.
 
 Use `settings.json` rather than your shell profile: the desktop app and IDE extensions don't read `.zshrc`.
 
 ### Choose a review skill for run-qa (optional)
 
-`/spec-workflow:run-qa` runs `/simplify` and then a review skill. Pick the review skill with `SPEC_WORKFLOW_REVIEW_SKILL`, in the same `env` block:
-
-```json
-{
-  "env": {
-    "SPEC_WORKFLOW_ROOT": "/absolute/path/to/your/folder",
-    "SPEC_WORKFLOW_REVIEW_SKILL": "code-review:code-review"
-  }
-}
-```
+`/spec-workflow:run-qa` runs `/simplify` and then a review skill. Pick the review skill with `SPEC_WORKFLOW_REVIEW_SKILL`, in the same `env` block, for example `"SPEC_WORKFLOW_REVIEW_SKILL": "code-review:code-review"`.
 
 - **Unset:** uses `pr-review-toolkit:review-pr`. Install it with `/plugin install pr-review-toolkit@claude-plugins-official`.
 - **Any installed skill:** use the name as it appears in your skills list, e.g. `code-review:code-review` or one of your own.
@@ -86,16 +96,7 @@ If a named skill isn't installed, run-qa stops and tells you, rather than quietl
 
 ### Choose a plan memory server (optional)
 
-`spec`, `decompose` and `implement-plan` pull lessons from your past plans (similar plans, repo gotchas, phase patterns) through an MCP server. Pick it with `SPEC_WORKFLOW_RAG`, in the same `env` block:
-
-```json
-{
-  "env": {
-    "SPEC_WORKFLOW_ROOT": "/absolute/path/to/your/folder",
-    "SPEC_WORKFLOW_RAG": "my-plan-memory"
-  }
-}
-```
+`spec`, `decompose` and `implement-plan` pull lessons from your past plans (similar plans, repo gotchas, phase patterns) through an MCP server. Pick it with `SPEC_WORKFLOW_RAG`, in the same `env` block, for example `"SPEC_WORKFLOW_RAG": "my-plan-memory"`.
 
 - **Unset:** uses `obsidian-plan-rag`. If it isn't connected, the skills skip plan memory quietly.
 - **A server name:** the name you registered the MCP server under (as in `claude mcp list`). If it isn't connected, the skills warn you and continue without plan memory. They never fall back to another server.
@@ -149,18 +150,20 @@ There is no global "active plan". A skill picks its plan in this order:
 2. otherwise, the open plan whose `repo:` (or `workspace:`, for worktrees) matches the git repo the session is in
 3. if more than one matches, it asks
 
-Paused plans (`/spec-workflow:plan-status <name> --pause`) are skipped in step 2 and by the hooks, but `--plan` still finds them.
+Paused plans (`/spec-workflow:plan-status <name> --pause`) are skipped in step 2 and by the hook, but `--plan` still finds them.
 
-So you can run plans in different repos in parallel, or in one repo using `implement-plan`'s worktree option. When another open plan is already using a repo's main checkout, `implement-plan` recommends a worktree, since two plans sharing one checkout would switch branches under each other. The hooks that inject the current phase into each prompt use the same repo lookup.
+So you can run plans in different repos in parallel, or in one repo using `implement-plan`'s worktree option. When another open plan is already using a repo's main checkout, `implement-plan` recommends a worktree, since two plans sharing one checkout would switch branches under each other. After `implement-plan` or `resume-plan` runs, a hook adds the current phase to each prompt you send, using the same repo lookup.
+
+`run-qa` can run once per folder at a time, because ralph-loop keeps its state in the folder. Run it from each plan's own worktree.
 
 ## Plan authors
 
-Every plan records who created it in an `author:` frontmatter field, taken from `git config user.name` (or `$USER` if that is empty). If teammates share one plan root, `plan-status`, `resume-plan`, `audit-plans` and the plan hooks show the author next to each plan so you can tell whose is whose. Plans created before this field existed show as `unknown`; add `author: "Name"` to their frontmatter to fix that.
+Every plan records who created it in an `author:` frontmatter field, taken from `git config user.name` (or `$USER` if that is empty). If teammates share one plan root, `plan-status`, `resume-plan`, `audit-plans` and the plan hook show the author next to each plan so you can tell whose is whose. Plans created before this field existed show as `unknown`; add `author: "Name"` to their frontmatter to fix that.
 
 ## Platform notes
 
 - `implement-plan` keeps a Mac awake with `caffeinate` during a run. Elsewhere it skips that step.
-- Hook scripts need a POSIX shell, `git`, `sed` and `grep`.
+- The hook script needs a POSIX shell, `git`, `sed`, `awk` and `grep`.
 - `audit-plans` uses the GitHub CLI (`gh`) to verify merged PRs and find each repo's default branch. Without it, it falls back to `git log` and `origin/HEAD`.
 - `implement-plan` and `run-qa` use Claude Code's built-in `simplify` skill. If it is missing, run `claude update`.
 
