@@ -17,7 +17,7 @@ Every push to `main` reaches real users the next time they update, so treat each
 | `.claude-plugin/marketplace.json` | Marketplace manifest (`phongtlam`), source `./` |
 | `skills/<name>/SKILL.md` | One folder per skill, invoked as `/spec-workflow:<name>` |
 | `agents/build-agent.md` | TDD subagent used by `implement-plan`, invoked as `spec-workflow:build-agent` |
-| `scripts/plan-hook.sh` | Shared hook script used by the skill hooks |
+| `scripts/plan-hook.sh` | Hook script used by `implement-plan` and `resume-plan` |
 | `dev/check.sh` | Pre-commit checks. Not used by the plugin at runtime. |
 | `README.md` | User-facing docs |
 
@@ -33,7 +33,7 @@ Do all of these before committing. A change is not done until each applies or wa
    - anything that replaces an older mechanism → setup offers to clean up the leftover (Step 5)
    - the final summary block in Step 6, so it lists the new item
 3. **Keep README and setup in agreement.** Install commands, variable names, defaults and the dependency list must match in both.
-4. **Bump `version` in `.claude-plugin/plugin.json`** whenever anything under `skills/`, `agents/`, `scripts/` or `.claude-plugin/` changes. Users only get updates when the version changes. Use semver: patch for fixes, minor for new skills or settings, major for breaking changes such as renaming a variable or skill.
+4. **Bump `version` in `.claude-plugin/plugin.json` in every PR**, including docs-only and `dev/` changes. Do it before opening the PR, and check it is still higher than the version on `main` if another PR merged first. Users only get updates when the version changes. Use semver: patch for fixes and docs, minor for new skills or settings, major for breaking changes such as renaming a variable or skill.
 5. **Run `dev/check.sh`** and fix every failure.
 6. **Test from GitHub after pushing** when install, setup or dependencies changed (see Testing).
 
@@ -56,7 +56,9 @@ These were deliberate decisions. Don't undo them without the owner's say-so.
 - **Never silently substitute.** If a configured skill or plugin is missing, stop and say which one, with the fix.
 - **Ask before changing anything of the user's**: settings, installed plugins, or plan statuses and archives.
 - **Quote `argument-hint`** in frontmatter. A value that starts with `[` is otherwise read as a YAML list and breaks the whole frontmatter.
-- **Hooks call `scripts/plan-hook.sh`** through `$CLAUDE_PLUGIN_ROOT`, falling back to the newest copy in `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache`. Hook output must stay silent when no plan matches.
+- **Hooks call `scripts/plan-hook.sh`** through `$CLAUDE_PLUGIN_ROOT`, falling back to the newest copy in `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache`. Hook output must stay silent when no plan matches. Only `UserPromptSubmit` is used: plain stdout from `PreToolUse`, `PostToolUse` and `Stop` hooks never reaches the model.
+- **No ralph-loop inside `implement-plan`.** Ralph iterates only when the session stops, so it cannot run in the middle of an unattended run. Recovery is an inline bounded loop (Step 3.5).
+- **`completed` means built, not merged.** `implement-plan` sets it when the last phase is done. `audit-plans` must verify the merge before it writes `artifacts.md`, removes a worktree or archives.
 
 ## Dependencies
 
@@ -65,7 +67,7 @@ Keep this table, setup Step 3/3b and the README in sync. `dev/check.sh` verifies
 | Dependency | Used by | Kind | Install |
 |---|---|---|---|
 | planning-with-files | `spec`, `decompose`, `resume-plan` | required plugin | `claude plugin marketplace add OthmanAdi/planning-with-files`, then `claude plugin install planning-with-files@planning-with-files` |
-| ralph-loop | `implement-plan`, `run-qa` | required plugin | `claude plugin marketplace add anthropics/claude-plugins-official`, then `claude plugin install ralph-loop@claude-plugins-official` |
+| ralph-loop | `run-qa` | required plugin | `claude plugin marketplace add anthropics/claude-plugins-official`, then `claude plugin install ralph-loop@claude-plugins-official` |
 | pr-review-toolkit | `run-qa` (default review skill) | plugin, when the default is used | `claude plugin install pr-review-toolkit@claude-plugins-official` |
 | `simplify` skill | `implement-plan`, `run-qa` | built into Claude Code | `claude update` if missing |
 | Explore subagent | `spec` | built into Claude Code | — |
@@ -78,7 +80,7 @@ A fresh Claude config has no `claude-plugins-official` marketplace, and installi
 
 ## Testing
 
-`dev/check.sh` covers manifests, frontmatter, README and setup coverage, forbidden references, word-for-word Root Resolution and Plan RAG Policy text across skills, the hook script (including Phase 1 vs 10 and paused plans) and the version bump.
+`dev/check.sh` covers manifests, frontmatter, README and setup coverage, forbidden references, word-for-word Root Resolution and Plan RAG Policy text across skills, the hook commands, references to this plugin's own skills and agent, the hook script (phase matching, frontmatter forms, skipped statuses, worktrees) and the version bump.
 
 To test what a new user gets, install from GitHub into a throwaway config so nothing local is involved:
 
