@@ -31,7 +31,7 @@ Do not silently substitute a different review skill.
 
 Parse `--max-iterations N` from `$ARGUMENTS` (default `3`).
 
-**Resolve the scope.** Find the default branch (`git symbolic-ref --short refs/remotes/origin/HEAD`, or whichever of `origin/main`, `origin/master`, `main` or `master` exists) and get `{BASE}` = `git merge-base {default branch} HEAD`. The scope is everything since `{BASE}`, committed or not, plus untracked files. If `git diff --quiet {BASE}` finds no difference and `git status --porcelain` is empty, stop with: "Nothing to review: this branch has no changes since {default branch}." If no default branch is found, ask the user which commit or branch to compare against.
+**Resolve the scope.** Find the default branch (`git symbolic-ref --short refs/remotes/origin/HEAD`, or whichever of `origin/main`, `origin/master`, `main` or `master` exists) and get `{BASE}` = `git merge-base {default branch} HEAD`. The scope is everything since `{BASE}`, committed or not, plus untracked files. If `git diff --quiet {BASE}` finds no difference and `git status --porcelain` is empty, stop with: "Nothing to review: this branch has no changes since {default branch}." If HEAD is on the default branch itself and the working tree is clean, ask which commit to compare against instead of stopping (suggest the plan's first **Start commit** in progress.md). If no default branch is found, ask the user which commit or branch to compare against.
 
 **Check for another loop.** Ralph keeps one state file per folder. If `.claude/ralph-loop.local.md` exists, do not overwrite it. Stop and say that another Ralph loop is running in this folder or was left behind: run `run-qa` from the other plan's worktree, or cancel the old loop with `/ralph-loop:cancel-ralph` first.
 

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Pre-commit checks for spec-workflow. Enforces the rules in CLAUDE.md that a
-# script can verify. Run from anywhere: dev/check.sh
+# script can verify, then runs dev/tests/hook.sh and dev/tests/skills.sh.
+# Run from anywhere: dev/check.sh. CHECK_FAST=1 skips the claude CLI and dev/tests
+# (used by dev/tests/mutations.sh, which tests this script).
 set -u
+unset $(git rev-parse --local-env-vars) # git hooks export GIT_DIR etc.; fixtures must never touch the real repo
 cd "$(dirname "$0")/.." || exit 1
 
 FAIL=0
@@ -9,12 +12,18 @@ fail() { echo "✘ $*"; FAIL=1; }
 ok() { echo "✔ $*"; }
 
 # 1. Manifests
-if command -v claude >/dev/null 2>&1; then
+if [ -z "${CHECK_FAST:-}" ] && command -v claude >/dev/null 2>&1; then
   claude plugin validate . >/dev/null 2>&1 && ok "marketplace.json valid" || fail "claude plugin validate . failed"
   claude plugin validate .claude-plugin/plugin.json >/dev/null 2>&1 && ok "plugin.json valid" || fail "claude plugin validate .claude-plugin/plugin.json failed"
 else
-  echo "- skipped manifest validation (claude CLI not found)"
+  echo "- skipped manifest validation (claude CLI not used)"
 fi
+ruby -rjson -e 'p, m = ARGV.map { |f| JSON.parse(File.read(f)) }
+  e = m["plugins"].find { |x| x["name"] == p["name"] }
+  exit(p["name"] == "spec-workflow" && p["version"].is_a?(String) && m["name"] == "phongtlam" &&
+       m["owner"].is_a?(Hash) && !e.nil? && e["source"] == "./")' \
+  .claude-plugin/plugin.json .claude-plugin/marketplace.json 2>/dev/null \
+  && ok "manifest fields" || fail "a .claude-plugin manifest is invalid"
 
 # 2. Frontmatter parses as YAML, and skill names match their folders
 if command -v ruby >/dev/null 2>&1; then
@@ -47,13 +56,13 @@ if command -v ruby >/dev/null 2>&1; then
     exit bad')
   [ $? -eq 0 ] && ok "frontmatter YAML parses" || fail "frontmatter: $OUT"
 else
-  echo "- skipped YAML check (ruby not found)"
+  fail "ruby is needed for the frontmatter checks"
 fi
 
 # 3. Every skill is in the README skills table
 for d in skills/*/; do
   s=$(basename "$d")
-  grep -q "^| \`$s\` |" README.md || fail "skill '$s' missing from the README skills table"
+  sed '/^### Options/,$d' README.md | grep -q "^| \`$s\` |" || fail "skill '$s' missing from the README skills table"
 done
 ok "README skills table checked"
 
@@ -116,43 +125,17 @@ for f in skills/decompose/SKILL.md skills/implement-plan/SKILL.md; do
 done
 [ $BAD -eq 0 ] && ok "Root Resolution and Plan RAG Policy text consistent across skills"
 
-# 7. Hook script: syntax, and fixture runs
-if sh -n scripts/plan-hook.sh; then
-  HOOK="$PWD/scripts/plan-hook.sh"
+# 7. Behaviour tests, in parallel
+if [ -z "${CHECK_FAST:-}" ]; then
   T=$(mktemp -d)
-  mkdir -p "$T/root/plans/demo" "$T/my repo" && git -C "$T/my repo" init -q
-  REPO=$(git -C "$T/my repo" rev-parse --show-toplevel)
-  # plan FRONTMATTER_LINES: writes the demo plan. hook: runs the script in the repo.
-  plan() {
-    { printf -- '---\nplan: "demo"\n%b\n---\n## Phases\n' "$1"
-      printf '### Phase 1: Build\n- [ ] first task\n- **Status:** in_progress\n'
-      printf '### Phase 10: Later\n- [ ] later task\n- **Status:** pending\n## Errors\n- unrelated\n'
-    } > "$T/root/plans/demo/task_plan.md"
-  }
-  hook() { (cd "$T/my repo" && SPEC_WORKFLOW_ROOT="$T/root" sh "$HOOK"); }
-  # expect NAME FRONTMATTER WANT [NOT]: output must contain WANT (empty WANT: no output) and not NOT
-  expect() {
-    plan "$2"; OUT=$(hook)
-    if [ -z "$3" ]; then [ -z "$OUT" ]; else
-      printf '%s' "$OUT" | grep -qF -- "$3" && { [ -z "${4:-}" ] || ! printf '%s' "$OUT" | grep -qF -- "$4"; }
-    fi && ok "hook script: $1" || fail "hook script: $1: $OUT"
-  }
-  A='status: active\ncurrent_phase: 1'
-  expect "finds plan by repo"         "repo: $REPO\n$A"               "plans/demo — Phase 1 active"
-  expect "finds plan by workspace"    "repo: /other\nworkspace: $REPO\n$A" "Phase 1 active"
-  expect "keeps Phase 1 from Phase 10" "repo: $REPO\n$A"              "first task" "later task"
-  expect "stops at the next section"  "repo: $REPO\nstatus: active\ncurrent_phase: 10" "later task" "unrelated"
-  expect "reads quotes, comments and trailing slash" "repo: '$REPO/' # main\nstatus: active\ncurrent_phase: 1 # of 4" "Phase 1 active"
-  expect "reads CRLF files"           "repo: $REPO\r\n$A\r"          "Phase 1 active"
-  expect "defaults to Phase 1"        "repo: $REPO\nstatus: active"   "Phase 1 active"
-  expect "skips paused plans"         "repo: $REPO\nstatus: 'paused'\ncurrent_phase: 1" ""
-  expect "skips completed plans"      "repo: $REPO\nstatus: completed\ncurrent_phase: 1" ""
-  expect "silent for other repos"     "repo: /other\n$A"              ""
-  plan "repo: $REPO\nauthor: \"Ann\"\n$A"; cp -R "$T/root/plans/demo" "$T/root/plans/demo2"
-  hook | grep -q "2 open plans" && ok "hook script: lists several plans" || fail "hook script: several plans"
+  for t in hook skills; do (dev/tests/$t.sh > "$T/$t" 2>&1; echo $? > "$T/$t.rc") & done
+  wait
+  for t in hook skills; do
+    N=$(grep -c '✔' "$T/$t")
+    [ "$(cat "$T/$t.rc")" = 0 ] && ok "dev/tests/$t.sh: $N passed" || fail "dev/tests/$t.sh:
+$(grep -v '✔' "$T/$t")"
+  done
   rm -rf "$T"
-else
-  fail "scripts/plan-hook.sh has a syntax error"
 fi
 
 # 8. Version bumped when anything changed since origin/main (every PR bumps it)
@@ -167,7 +150,15 @@ if git rev-parse --verify -q origin/main >/dev/null; then
   else
     ok "no changes since origin/main"
   fi
+elif [ -n "${CI:-}" ]; then
+  fail "origin/main not found, so the version was not checked"
+else
+  echo "- skipped version check (no origin/main)"
 fi
+
+# 9. The current version has a changelog entry
+V=$(sed -nE 's/.*"version": *"([^"]+)".*/\1/p' .claude-plugin/plugin.json)
+grep -qxF "## $V" CHANGELOG.md && ok "changelog covers $V" || fail "CHANGELOG.md has no entry for $V"
 
 echo
 [ $FAIL -eq 0 ] && echo "All checks passed." || echo "Checks failed."

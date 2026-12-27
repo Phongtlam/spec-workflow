@@ -33,7 +33,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 
 2. **List all plans.** Glob `${PLANS_DIR}/*/task_plan.md`. For each, read the first 15 lines to extract plan name, author, status, repo and updated date. Show the author next to each plan name (`unknown` when the field is missing or empty). Sort by updated date (newest first).
 
-   Also glob `${PLANS_DIR}/*/spec.md` for folders without a `task_plan.md` and list them as `spec only — run /spec-workflow:decompose`.
+   Also glob `${PLANS_DIR}/*/spec.md` for folders without a `task_plan.md` and list them as `spec only`, with the next command from step 1.
 
    If there are no plans at all, say "No plans found. Use /spec-workflow:spec to create one." and stop.
 

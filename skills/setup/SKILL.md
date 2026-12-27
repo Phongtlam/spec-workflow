@@ -20,8 +20,10 @@ Every plan lives under one root folder, `SPEC_WORKFLOW_ROOT`. Plans go in `$SPEC
 
 1. Find the current value, in order:
    - a path passed in `$ARGUMENTS`
-   - `echo "$SPEC_WORKFLOW_ROOT"` (already set for this session)
-   - the `env.SPEC_WORKFLOW_ROOT` key in `SETTINGS` (set, but Claude Code was not restarted since)
+   - the `env.SPEC_WORKFLOW_ROOT` key in `SETTINGS` (the saved value; it wins when this session still has an older one)
+   - `echo "$SPEC_WORKFLOW_ROOT"` (set some other way)
+
+   If the path came from `$ARGUMENTS` and differs from the saved root, first ask: "Switch the plan root from {old} to {new}? Plans in {old} are not moved, and the skills stop seeing them."
 2. **Already set and the directory exists** → report it and keep it. Do not ask.
 3. **Not set** → ask with AskUserQuestion: "Where should spec-workflow keep your plans?" Options:
    - `~/spec-workflow` (Recommended) — a plain folder
@@ -67,7 +69,7 @@ When another spec-workflow skill invoked setup only to resolve a missing root, s
 
 `/spec-workflow:run-qa` runs `/simplify` and then a review skill set by `SPEC_WORKFLOW_REVIEW_SKILL` (comma-separated for several, run in order). When unset it uses `pr-review-toolkit:review-pr`.
 
-1. Read the current value from `echo "$SPEC_WORKFLOW_REVIEW_SKILL"`, then from `env.SPEC_WORKFLOW_REVIEW_SKILL` in `SETTINGS`.
+1. Read the current value from `env.SPEC_WORKFLOW_REVIEW_SKILL` in `SETTINGS`, then from `echo "$SPEC_WORKFLOW_REVIEW_SKILL"`.
 2. Ask with AskUserQuestion: "Which review skill should /spec-workflow:run-qa use?" Options:
    - the current value, if set (label it "Keep {value}")
    - `pr-review-toolkit:review-pr` (Recommended, the default)
@@ -110,7 +112,7 @@ Updates apply after a restart (or `/reload-plugins`).
 
 `spec`, `decompose` and `implement-plan` pull lessons from past plans through an MCP server set by `SPEC_WORKFLOW_RAG`. When unset it uses `obsidian-plan-rag`. Any MCP server works if it provides the plan memory API in the README: a required `similar_plans` tool, plus optional `repo_memory`, `search_knowledge`, `get_plan_context`, `refresh_index` and `index_status`. The value `none` turns plan memory off.
 
-1. Read the current value from `echo "$SPEC_WORKFLOW_RAG"`, then from `env.SPEC_WORKFLOW_RAG` in `SETTINGS`.
+1. Read the current value from `env.SPEC_WORKFLOW_RAG` in `SETTINGS`, then from `echo "$SPEC_WORKFLOW_RAG"`.
 2. Look at this session's tools for MCP servers that provide `similar_plans` (tools named `mcp__…<server>__similar_plans`). Note each server name and which optional tools it has.
 3. Ask with AskUserQuestion: "Which MCP server should spec-workflow use for plan memory?" Options:
    - the current value, if set (label it "Keep {value}")

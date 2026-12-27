@@ -148,10 +148,10 @@ If `${PLANS_DIR}/{slug}/` exists:
 - If `spec.md` exists inside, show that plan's name, author and repo, then ask: "A plan with this name already exists. Continue it, re-research and update it, or use a different name?"
   - Continue → follow **Continuing an Existing Plan** below.
   - Different name → ask for one and go back to Step 4.
-  - Re-research → continue to Step 7. Rewrite spec.md, but keep `author` and `created` from the existing files and merge into findings.md instead of overwriting it: `/spec-workflow:implement-plan` adds discoveries there. If `task_plan.md` exists, say before starting that its phases will be out of date, and end Step 11 with: "Run `/spec-workflow:decompose --plan {slug}` and choose Re-decompose before building."
+  - Re-research → continue to Step 7. Rewrite spec.md, but keep `author`, `created`, `repo` and `related_repos` from the existing files (Step 3 may have detected a worktree; add any new `--repos`) and merge into findings.md instead of overwriting it: `/spec-workflow:implement-plan` adds discoveries there. If `task_plan.md` exists, say before starting that its phases will be out of date, set `status: paused` in it so no skill or hook picks it up by repo (Re-decompose makes it active again), and end Step 11 with: "Run `/spec-workflow:decompose --plan {slug}` and choose Re-decompose before building."
 - If no spec.md: ask "A plan folder exists but has no spec. Continue creating the spec here?"
 
-If `${PLAN_ROOT}/completed-plans/{slug}/` exists, an archived plan has this name: add `-2` (or the next free number) to the slug and say so.
+If `${PLAN_ROOT}/completed-plans/{slug}/` exists, an archived plan has this name: add `-2` (or the next free number) to the slug and say so. If `${PLANS_DIR}/{slug}-2/` (or a higher number) is already open, treat it as the existing plan and ask the question above instead.
 
 **Continuing an Existing Plan** — pick the next step from the plan's stage:
 - `spec.md` is `status: draft` (even if `task_plan.md` exists) → set `{PLAN_DIR}` to that folder, read `spec.md` and `findings.md`, and continue at Step 9c (open questions), then Step 10. If `task_plan.md` exists, end Step 11 with the Re-decompose line above.
@@ -246,13 +246,13 @@ Using the findings.md template loaded earlier, populate sections:
 - **Prior Plan Memory**: From Step 8.0, with citations, plus any "unavailable" messages (omit when plan memory is off)
 - **Resources**: Jira URL, Figma URL, Confluence URL, key file paths
 
-Prepend frontmatter (see Shared Conventions) and write to `{PLAN_DIR}/findings.md`. When re-researching, merge into the existing file and keep its `author` and `created` (Step 5).
+Prepend frontmatter (see Shared Conventions) and write to `{PLAN_DIR}/findings.md`. When re-researching, merge into the existing file and keep the frontmatter fields named in Step 5.
 
 ---
 
 ## Step 9: Write spec.md
 
-Synthesize research into a concise spec. Prepend frontmatter (see Shared Conventions, `status: draft`). Write to `{PLAN_DIR}/spec.md`. When re-researching, keep the existing `author` and `created`.
+Synthesize research into a concise spec. Prepend frontmatter (see Shared Conventions, `status: draft`). Write to `{PLAN_DIR}/spec.md`. When re-researching, keep the frontmatter fields named in Step 5, every **Key Decisions** row and every `(deferred by user)` question. If new research contradicts one, add it to **Open Questions** instead of changing it.
 
 ### Spec Structure
 

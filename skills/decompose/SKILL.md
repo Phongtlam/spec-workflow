@@ -79,7 +79,7 @@ If plan RAG is available, retrieve prior decomposition memory now. Prefer comple
 
 If `{PLAN_DIR}/task_plan.md` already exists:
 - Ask with AskUserQuestion: "A task plan already exists ({done}/{total} phases complete). Re-decompose (replaces the phases in task_plan.md; progress.md is kept), or resume the existing plan?"
-- Re-decompose → continue to Step 4. Keep `workspace:` and `created:` from the old frontmatter. Do not rewrite progress.md: append `## Re-decomposed: {today}` with the phases that were already complete, and tell the Step 6 hand-off which work is already built so it is not planned again.
+- Re-decompose → continue to Step 4. Keep `workspace:` and `created:` from the old frontmatter, and the rows of `## Decisions Made` and `## Errors Encountered`. If the old plan was `completed`, rename an existing `artifacts.md` to `artifacts-{today}.md`: it describes the earlier delivery, and `/spec-workflow:audit-plans` must verify the new work. Do not rewrite progress.md. In Step 5, once the Step 4 check has passed, append `## Re-decomposed: {today}` with the phases that were already complete and the checked tasks of any unfinished phase, and tell the Step 6 hand-off which work is already built so it is not planned again.
 - Resume → invoke `Skill("spec-workflow:resume-plan")` with the plan's slug and stop.
 
 ---
@@ -116,7 +116,7 @@ Write to `{PLAN_DIR}/task_plan.md`.
 
 ### progress.md
 
-Only if the file does not exist yet: remove the template's example entries, prepend frontmatter (type: `progress`, tags: `[plan, progress]`), and write to `{PLAN_DIR}/progress.md`.
+Only if the file does not exist yet: remove the template's example entries, its `## 5-Question Reboot Check` section and its closing reminder lines, prepend frontmatter (type: `progress`, tags: `[plan, progress]`), and write to `{PLAN_DIR}/progress.md`.
 
 ---
 
@@ -155,7 +155,7 @@ Rubric:
 
 | Axis | Check |
 |------|-------|
-| Success coverage | Every success criterion from `spec.md` maps to at least one phase task or acceptance criterion. |
+| Success coverage | Every success criterion from `spec.md` maps to at least one phase task or acceptance criterion. When re-decomposing, a criterion met by work listed under `## Re-decomposed` counts as covered. |
 | Vertical slicing | Phases produce complete, testable increments instead of layer-only work. |
 | Dependency order | Early phases unblock later work, and risky or uncertain work comes first. |
 | Scope discipline | Boundaries from `spec.md` are reflected as constraints or "do not do" notes. |

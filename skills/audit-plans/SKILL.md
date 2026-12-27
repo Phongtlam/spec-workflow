@@ -96,6 +96,12 @@ Related repos: {related_repos or "none"}
    git merge-base --is-ancestor {hash} origin/{default branch}
    If none are recorded, use: git log origin/{default branch} --oneline --grep="{keyword}"
    If the plan's last commit is on the default branch, the merge is verified: report "PR: none (direct commits)".
+   If gh is unavailable and the hashes are not ancestors, it may be a squash or rebase merge. Run:
+   git log origin/{default branch} --oneline -- {files the plan's commits added or changed}
+   If a commit newer than the plan's first commit touches the same files, report "Unable to verify — possible squash merge {hash}"; otherwise report No.
+   If {branch} still exists locally or on origin and is not the default branch, also run:
+   git log --oneline origin/{default branch}..{branch}
+   A commit there that is newer than the merge, or than the last commit in progress.md, is undelivered work: report "Merge verified: No — {n} later commits on {branch}".
    Commits found only with --all, or on another branch, are not evidence of a merge.
 5. Repeat steps 2-4 for each related repo.
 

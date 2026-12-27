@@ -102,6 +102,7 @@ Remaining text = additional context for the Spec step.
 
 1. Resolve the plan per **Plan Resolution** above, matching on `task_plan.md`.
 2. **Read ALL plan files** — task_plan.md, findings.md, progress.md, spec.md and lessons.md (if they exist). Log brief summary. Pass any lesson from lessons.md whose **Next time** applies to the coming slices to the build agent, the same way as plan memory citations. Lessons from other plans come from Step 0b.3. Lessons are context, not authority: spec.md, the repo's CLAUDE.md and current code win when they conflict.
+3. **Check the spec.** If spec.md is `status: draft`, stop with: "The spec is in draft. Run `/spec-workflow:spec {slug}` and choose Continue to approve it, then `/spec-workflow:decompose --plan {slug}`."
 
 ### 0b. Extract repo and configuration
 
@@ -145,10 +146,11 @@ If `{plan-slug}` already exists, `git -C {repo} checkout {plan-slug}` instead. `
 **Worktree setup:**
 ```bash
 git -C {repo} worktree add "{repo}/../{repo-basename}-{plan-slug}" -b {plan-slug}
+git -C "{repo}/../{repo-basename}-{plan-slug}" rev-parse --show-toplevel
 ```
-If the branch already exists, add the worktree without `-b`. If git says the branch is already checked out in another worktree, use that existing path instead (this applies to the new-branch option too). Install dependencies in the worktree with the detected package manager, if it has an install step.
+The last line prints the workspace path. Always use that exact output, never a path containing `..`: the hook and the other skills compare it as text. If the branch already exists, add the worktree without `-b`. If git says the branch is already checked out in another worktree, use that existing path instead (this applies to the new-branch option too). Install dependencies in the worktree with the detected package manager, if it has an install step, in the form that leaves the lockfile alone (`npm ci`, `pnpm install --frozen-lockfile`, or `npm install --no-package-lock` when there is no lockfile). Revert any tracked file the install changed.
 
-When the workspace path differs from `repo:` (worktree), set `workspace: {path}` in task_plan.md frontmatter so hooks and later sessions opened in the worktree find this plan.
+When the workspace path differs from `repo:` (worktree), set `workspace:` to that path in task_plan.md frontmatter so hooks and later sessions opened in the worktree find this plan.
 
 From here on, **`{repo}` means the chosen workspace path** — pass it to build agents, `simplify`, reviewers, and verification commands. In a worktree it differs from the session's working directory, so use absolute paths and `git -C {repo}`; never edit the original checkout. Log the choice (branch + path) in progress.md in Step 0e.
 
@@ -231,7 +233,7 @@ Stop only on hard failures: recovery attempts used up (Step 3.5), `--max-quality
 1. Extract target phase section from task_plan.md.
 2. If already `complete` (single-phase mode) → re-implement it and log a judgment call.
 3. If prior phases incomplete (single-phase mode) → log a dependency warning in progress.md and proceed.
-4. Update frontmatter: `current_phase: {N}`, phase status to `in_progress`. If the plan's `status` is `paused` (it was named with `--plan`), set it to `active` and log that.
+4. Update frontmatter: `current_phase: {N}`, phase status to `in_progress`. If the plan's `status` is `paused` or `completed` (it was named with `--plan`), set it to `active` and log that. If it was `completed`, rename an existing `artifacts.md` to `artifacts-{today}.md`: it describes the earlier delivery, and `/spec-workflow:audit-plans` must verify the new work.
 
 ### 0e. Log session start
 
@@ -257,7 +259,7 @@ If this phase was already `in_progress` when this run began (a run stopped partw
 
 **Goal**: Complete understanding before writing code.
 
-1. List every unchecked checkbox from the target phase section (every checkbox when re-implementing a complete phase).
+1. List every unchecked checkbox from the target phase section (every checkbox when re-implementing a complete phase). When resuming a phase that was already `in_progress`, also list every unresolved quality gap, unfixed review finding and unfinished slice progress.md records for it since its Start commit. If that phase was being re-implemented, list every checkbox no finished slice in that record covers.
 2. Refer to findings.md context for requirements, decisions, architecture notes.
 3. If spec.md exists, use its success criteria as acceptance criteria and boundaries to constrain scope.
 4. Check prior phase outputs if applicable.
@@ -289,6 +291,8 @@ For each slice, launch an Agent with `subagent_type: "spec-workflow:build-agent"
 - Relevant patterns from findings.md (existing components, conventions, test patterns)
 - Project-specific code quality rules if applicable (React composition, frontend patterns, etc.)
 - Lessons from `{PLAN_DIR}/lessons.md` and plan memory whose **Next time** applies to this slice (one line each, compact citations), passed as context, not authority
+- **Pre-existing changes** (Step 0b.1), if any: the user's files, not to be touched. Never list this plan's own **Left by this run** files here
+- When resuming a stopped slice: its **Left by this run** files, to finish and commit, and every failed attempt from progress.md, not to be repeated
 
 ### 3.5: Process Build Journal
 
@@ -301,7 +305,7 @@ After the build agent returns:
 
 **If agent returned `failed_after_3_strikes`:**
 
-Recover yourself, in this turn, for up to `--max-iterations` attempts:
+Recover yourself, in this turn, for up to `--max-iterations` attempts, counted from 0 in each run:
 
 1. Read the current error, the journal's Failure Context and every earlier attempt.
 2. Form a root-cause hypothesis that no earlier attempt tried.
@@ -509,7 +513,7 @@ Next steps:
   3. /spec-workflow:audit-plans             — after the PR merges, records it and archives the plan
 ```
 
-After a hard-failure stop, close instead with: "Fix the blocker, then run `/spec-workflow:implement-plan --plan {slug}` to continue from Phase {N}, or `/spec-workflow:plan-status {slug} --pause` to set the plan aside."
+After a hard-failure stop, close instead with: "Fix the blocker, then run `/spec-workflow:implement-plan --plan {slug}{ --phase {N}, if this run used --phase}` to continue from Phase {N}, or `/spec-workflow:plan-status {slug} --pause` to set the plan aside."
 
 ---
 

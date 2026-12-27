@@ -52,7 +52,7 @@ At the start of the skill, run `echo "$SPEC_WORKFLOW_ROOT"`.
 
 4. **Plans are independent.** Never pause or modify other plans — several can be active at once.
 
-5. **Activate the plan.** If its `status` is `completed`, first ask: "This plan is marked as completed. Resume it anyway?" If declined, stop and change nothing. Otherwise, if its task_plan.md frontmatter `status` is not `active`, set `status: active` and `updated` to today (this is how a plan paused with `/spec-workflow:plan-status --pause` comes back). If the plan's `repo:` differs from the current repo, tell the user the plan hook keys off the repo, so they should run the session from `{repo}` (or its worktree) for context to load automatically.
+5. **Activate the plan.** If its `status` is `completed`, first ask: "This plan is marked as completed. Resume it anyway?" If declined, stop and change nothing. If accepted, rename an existing `artifacts.md` to `artifacts-{today}.md`: it describes the earlier delivery, and `/spec-workflow:audit-plans` must verify the new work. Otherwise, if its task_plan.md frontmatter `status` is not `active`, set `status: active` and `updated` to today (this is how a plan paused with `/spec-workflow:plan-status --pause` comes back). If the plan's `repo:` differs from the current repo, tell the user the plan hook keys off the repo, so they should run the session from `{repo}` (or its worktree) for context to load automatically.
 
 6. **Add frontmatter if missing (legacy plans).** If the plan files lack YAML frontmatter (no `---` at line 1), add it now:
    - Infer plan name from the folder name (expand slug: hyphens to spaces, title case)

@@ -19,6 +19,9 @@ Every push to `main` reaches real users the next time they update, so treat each
 | `agents/build-agent.md` | TDD subagent used by `implement-plan`, invoked as `spec-workflow:build-agent` |
 | `scripts/plan-hook.sh` | Hook script used by `implement-plan` and `resume-plan` |
 | `dev/check.sh` | Pre-commit checks. Not used by the plugin at runtime. |
+| `dev/tests/` | `hook.sh` and `skills.sh` run from `dev/check.sh`; `mutations.sh` tests `check.sh` itself |
+| `.github/workflows/check.yml` | CI: runs the checks and tests on Linux and macOS for every PR |
+| `CHANGELOG.md` | What changed for users, one section per version |
 | `README.md` | User-facing docs |
 
 ## Required on every change
@@ -34,8 +37,9 @@ Do all of these before committing. A change is not done until each applies or wa
    - the final summary block in Step 6, so it lists the new item
 3. **Keep README and setup in agreement.** Install commands, variable names, defaults and the dependency list must match in both.
 4. **Bump `version` in `.claude-plugin/plugin.json` in every PR**, including docs-only and `dev/` changes. Do it before opening the PR, and check it is still higher than the version on `main` if another PR merged first. Users only get updates when the version changes. Use semver: patch for fixes and docs, minor for new skills or settings, major for breaking changes such as renaming a variable or skill.
-5. **Run `dev/check.sh`** and fix every failure.
-6. **Test from GitHub after pushing** when install, setup or dependencies changed (see Testing).
+5. **Add a `## {version}` section to `CHANGELOG.md`**, written for people who use the plugin.
+6. **Run `dev/check.sh`** and fix every failure. Run `dev/tests/mutations.sh` too when you change `dev/check.sh`. Add a test for any script or shell snippet you change.
+7. **Test from GitHub after pushing** when install, setup or dependencies changed (see Testing).
 
 ## Design rules
 
@@ -80,7 +84,7 @@ A fresh Claude config has no `claude-plugins-official` marketplace, and installi
 
 ## Testing
 
-`dev/check.sh` covers manifests, frontmatter, README and setup coverage, forbidden references, word-for-word Root Resolution and Plan RAG Policy text across skills, the hook commands, references to this plugin's own skills and agent, the hook script (phase matching, frontmatter forms, skipped statuses, worktrees) and the version bump.
+`dev/check.sh` covers manifests, frontmatter, README and setup coverage, forbidden references, word-for-word Root Resolution and Plan RAG Policy text across skills, the hook commands, references to this plugin's own skills and agent, the hook script (phase matching, frontmatter forms, skipped statuses, worktrees), the shell snippets inside the skills, the version bump and the changelog entry. The snippet tests find their code by heading, so renaming a heading in `implement-plan` can break them. CI runs the same checks except `claude plugin validate`, which needs the CLI. Nothing here runs the skills themselves: for a change to a skill's flow, also dry-run it in a throwaway repo and plan root.
 
 To test what a new user gets, install from GitHub into a throwaway config so nothing local is involved:
 
